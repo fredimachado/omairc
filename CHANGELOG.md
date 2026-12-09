@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Applying a change to a connected network's name, icon colour or `Connect
+  automatically on startup` no longer disconnects and reconnects it, in both
+  clients. The session uses none of them; the new name shows at once. Changes
+  to the server, the identity, the autojoin list or a password still reconnect.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added

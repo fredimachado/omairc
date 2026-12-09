@@ -747,9 +747,18 @@ impl Controller {
         )
     }
 
+    /// What Apply compares to decide whether a running session can be kept. The name, the
+    /// icon colour and Connect automatically on startup are left out: the session does not
+    /// use them (the sidebar names a network from its profile), so changing them saves
+    /// without reconnecting.
     fn applied_session_for(&self, profile: &Profile) -> AppliedSession {
         AppliedSession {
-            profile: profile.clone(),
+            profile: Profile {
+                name: String::new(),
+                icon_color: None,
+                connect_on_startup: false,
+                ..profile.clone()
+            },
             password: self.secret_text(profile, PURPOSE_PASSWORD),
             nickserv_password: self.secret_text(profile, PURPOSE_NICKSERV),
         }

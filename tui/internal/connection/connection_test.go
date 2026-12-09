@@ -138,6 +138,26 @@ func TestApplyRebuildsSessionWhenPasswordChanges(t *testing.T) {
 	}
 }
 
+func TestApplyKeepsTheSessionWhenOnlyTheNameColourOrStartupChange(t *testing.T) {
+	conn, ctrl, factory := newFixture(t)
+	conn.SetNick("omairc")
+	if !conn.Apply() {
+		t.Fatal("Apply() = false")
+	}
+	id := conn.SelectedNetworkID()
+	conn.SetName("A new name")
+	conn.SetConnectOnStartup(true)
+	if !conn.Apply() {
+		t.Fatal("Apply() after a rename = false")
+	}
+	if len(factory.transports) != 1 {
+		t.Fatalf("transports = %d, want 1: the session uses none of them", len(factory.transports))
+	}
+	if got := ctrl.NetworkDisplayName(id); got != "A new name" {
+		t.Fatalf("NetworkDisplayName() = %q, want the new name at once", got)
+	}
+}
+
 func TestDisconnectSelected(t *testing.T) {
 	conn, _, _ := newFixture(t)
 	conn.SetNick("omairc")
