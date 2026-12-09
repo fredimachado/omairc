@@ -1377,10 +1377,12 @@ func (c *Connection) reconcile(profile NetworkProfile) bool {
 		nickServPassword: nickServPassword,
 	}
 	if applied, ok := c.applied[profile.NetworkID]; ok &&
-		profilesEqual(applied.profile, candidate.profile) &&
+		sessionProfilesEqual(applied.profile, candidate.profile) &&
 		applied.password == candidate.password &&
 		applied.nickServPassword == candidate.nickServPassword &&
 		c.ctrl.Session(profile.NetworkID) != nil {
+		c.ctrl.Session(profile.NetworkID).SetName(profile.Name)
+		c.applied[profile.NetworkID] = candidate
 		return c.ctrl.Start(profile.NetworkID)
 	}
 
