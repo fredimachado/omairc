@@ -729,3 +729,58 @@ fn applying_a_network_with_no_saved_password_connects_on_the_first_press() {
         "the first press connects, once the keychain has answered"
     );
 }
+
+#[test]
+fn applying_a_new_host_to_a_network_with_no_saved_password_connects_on_the_first_press() {
+    // The keychain key carries the host, so a new host is a slot nobody has read yet:
+    // Apply's own check starts that read, and must wait for it rather than refuse.
+    let secrets = Arc::new(Mutex::new(MemoryCredentialStore::default()));
+    let delay = Duration::from_millis(100);
+    let store = DeferringCredentialStore::new(
+        Box::new(SlowMemoryStore {
+            secrets: Arc::clone(&secrets),
+            delay,
+            pending: PendingRemovals::default(),
+        }),
+        move |key| {
+            thread::sleep(delay);
+            secrets.lock().expect("lock").read(key)
+        },
+    );
+    let loopbacks = Loopbacks::default();
+    let mut controller =
+        Controller::with_backing(clock(), Box::new(loopbacks.clone()), Backing::Ephemeral);
+    controller.credentials = store;
+
+    let apply = |controller: &mut Controller, profile: Profile| {
+        let outcome = controller.save_profile(profile, SecretEdits::default());
+        let saved = controller.profile(NET).expect("saved").clone();
+        let started = controller.connect_allowed_after_save(&saved, &outcome)
+            && (controller.start(NET) || controller.connects_after_keychain(NET));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !controller.keychain_waits.is_empty() && Instant::now() < deadline {
+            controller.poll_credential_reads();
+            thread::sleep(Duration::from_millis(5));
+        }
+        started
+    };
+    assert!(
+        apply(&mut controller, complete_profile()),
+        "the first Apply starts"
+    );
+
+    let moved = Profile {
+        host: "other.example".to_owned(),
+        ..complete_profile()
+    };
+    assert!(
+        apply(&mut controller, moved),
+        "Apply on a new host starts too"
+    );
+    assert_eq!(controller.last_error_for(NET), None, "nothing was refused");
+    assert_ne!(
+        loopbacks.get(NET).state(),
+        ConnectionState::Disconnected,
+        "the new host connects on the first press"
+    );
+}

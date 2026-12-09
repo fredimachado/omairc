@@ -824,8 +824,19 @@ impl Controller {
     /// server password is checked whether or not the profile says one is saved, since a
     /// legacy entry may hold one, so its read counts either way, as in `secret_unreadable`.
     fn profile_credentials_loading(&self, profile: &Profile) -> bool {
-        self.slot_read_loading(profile, PURPOSE_PASSWORD)
-            || (profile.nickserv_saved && self.slot_read_loading(profile, PURPOSE_NICKSERV))
+        self.slot_loading(profile, PURPOSE_PASSWORD)
+            || (profile.nickserv_saved && self.slot_loading(profile, PURPOSE_NICKSERV))
+    }
+
+    /// Whether a slot's read is still out, starting it when nobody has asked yet. A slot
+    /// can be new to the keychain (its key carries the host and the username, so a change
+    /// to either is one), and the check that would refuse it is the first to read it.
+    fn slot_loading(&self, profile: &Profile, purpose: &'static str) -> bool {
+        self.slot_read_loading(profile, purpose)
+            || matches!(
+                read_slot(self.credentials.as_ref(), profile, purpose),
+                ReadSlot::Loading
+            )
     }
 
     /// Builds and registers a session for a profile through the transport factory. A
