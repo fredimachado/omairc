@@ -1,6 +1,7 @@
 //! The shell owns the platform notifier; the controller only queues `Arrival`s for
 //! `take_arrivals`. `--demo-server` raises notifications like a live launch, as the Qt client
-//! does. Setting `OMAIRC_SKIP_NOTIFICATIONS` to a non-empty value turns them off.
+//! does. Setting `OMAIRC_SKIP_NOTIFICATIONS` to a non-empty value turns them off, and a test
+//! build never raises them.
 
 mod util;
 
@@ -54,9 +55,13 @@ impl Notifier for NullNotifier {
 }
 
 /// Whether desktop notifications may run for this launch. `OMAIRC_SKIP_NOTIFICATIONS`, when
-/// set to a non-empty value, turns them off.
+/// set to a non-empty value, turns them off. Never in a test build: the UI tests open the demo
+/// window over and over, and on a desktop session each one would raise the demo's mentions and
+/// direct messages on the desktop of whoever runs `cargo test`. Tests read the controller's
+/// arrivals instead.
 pub fn notifications_allowed() -> bool {
-    !std::env::var("OMAIRC_SKIP_NOTIFICATIONS").is_ok_and(|value| !value.is_empty())
+    !cfg!(test)
+        && !std::env::var("OMAIRC_SKIP_NOTIFICATIONS").is_ok_and(|value| !value.is_empty())
 }
 
 /// The platform notifier, or [`NullNotifier`] when notifications are skipped or unavailable.
@@ -87,4 +92,18 @@ fn platform_notifier_inner(tx: Sender<Activation>) -> Box<dyn Notifier> {
 fn platform_notifier_inner(tx: Sender<Activation>) -> Box<dyn Notifier> {
     drop(tx);
     Box::new(NullNotifier)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_build_never_raises_desktop_notifications() {
+        assert!(!notifications_allowed());
+        let (tx, _rx) = async_channel::unbounded();
+        // The null notifier answers at once and touches no bus; the real one would be
+        // reached only through `platform_notifier_inner`.
+        platform_notifier(tx).notify("anna", "a test line", "net", "#chan", "id");
+    }
 }
