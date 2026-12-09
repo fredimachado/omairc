@@ -47,7 +47,7 @@ wait-title --exact "#omarchy · irc.example · fred - Omairc"
 - `run status-console` skips `launch` when `doctor` is already healthy and `demo=yes`. It does not reset which pane is open. Recipes that need Status closed on a fresh demo need `cleanup` before `run`.
 - Status is not a CHANNELS or DIRECT MESSAGES row. Do not look for a sidebar `Status` item.
 - There is one composer. Enter goes to the visible pane. Do not look for a second input.
-- The network name opens Status. The small `edit` control opens Connect. Clicking the old full header is no longer the sheet path.
+- Clicking the network header opens Status, anywhere but the chevron (fold) and the small `edit` control (Connect). Clicking the header is no longer the sheet path.
 - AUTH, `*`, and blank-target notices belong in Status. A DM named AUTH is a failure.
 - Status titles do not end with ` - Omairc`. Do not use `wait-title --exact "* - Omairc"` as the Status identity.
 - `Ctrl+`` does not close Status when no conversation is selected. First-run Connect is that state.

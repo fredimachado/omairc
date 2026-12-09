@@ -13,6 +13,7 @@ mod scroll_place;
 mod scroll_restore;
 mod search;
 mod sheets;
+mod sidebar;
 mod transcript;
 mod typing;
 mod wait_sends;

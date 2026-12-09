@@ -19,9 +19,9 @@ pub fn network_show_edit(show_edit: bool) -> bool {
 
 /// The network header, a. 64 tall, with the.
 /// collapse chevron, the icon, the name with an unread dot, and the status.
-/// The header itself is inert. `on_toggle` receives the network id when the
-/// chevron is clicked; `on_open` receives it when the icon or name is clicked
-/// which opens that network's Status. `on_edit` receives it when the `edit`
+/// `on_toggle` receives the network id when the chevron is clicked; `on_open`
+/// receives it when anywhere else on the header's highlight is clicked, which
+/// opens that network's Status, as the highlight under the pointer suggests. `on_edit` receives it when the `edit`
 /// label is clicked, which opens the Connect sheet on that network. The icon is
 /// the network's own image when it has one, and the initial otherwise. Qt shows
 /// it whatever the `avatars` preference says.
@@ -68,12 +68,15 @@ pub fn network_header(
     let open_id = id.clone();
     let edit_id = id.clone();
 
+    let header_id = id.clone();
     div()
         .relative()
         .w_full()
         .h(scaled_px(style, 64.))
         .flex_shrink_0()
-        // Highlight: inset 8, radius 7. Raised when focused, hover otherwise.
+        .debug_selector(move || format!("network-header-{header_id}"))
+        // Highlight: inset 8, radius 7. Raised when focused, hover otherwise. All of it
+        // opens the network's Status; the chevron and `edit` over it keep their own clicks.
         .child(
             div()
                 .absolute()
@@ -82,9 +85,13 @@ pub fn network_header(
                 .left(scaled_px(style, 8.))
                 .right(scaled_px(style, 8.))
                 .rounded(scaled_px(style, 7.))
+                .cursor_pointer()
                 .when(focused, |this| this.bg(to_gpui(style.raised_color())))
                 .when(!focused, |this| {
                     this.hover(|s| s.bg(to_gpui(style.hover_color())))
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    on_open(open_id.clone(), window, cx);
                 }),
         )
         .when(focused, |this| {
@@ -117,13 +124,12 @@ pub fn network_header(
                 .hover(|s| s.text_color(ink))
                 .child(if collapsed { "▸" } else { "▾" })
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
                     on_toggle(id.clone(), window, cx);
                 }),
         )
-        // Icon: 28 square, radius 8, at x 30. A click opens the network's Status.
+        // Icon: 28 square, radius 8, at x 30.
         .child({
-            let on_open = on_open.clone();
-            let open_id = open_id.clone();
             div()
                 .absolute()
                 .left(scaled_px(style, 30.))
@@ -142,9 +148,6 @@ pub fn network_header(
                 .child(initial)
                 .when_some(icon_photo, |this, path| {
                     this.child(photo_layer(embedded_photo(path)).rounded(scaled_px(style, 8.)))
-                })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    on_open(open_id.clone(), window, cx);
                 })
         })
         // Name and status, at x 68, centred vertically.
@@ -175,10 +178,6 @@ pub fn network_header(
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(ink)
                                 .font_family(FONT_FAMILY)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    on_open(open_id.clone(), window, cx);
-                                })
                                 .child(network.name.clone()),
                         )
                         .when(has_dot, |this| {
@@ -234,6 +233,7 @@ pub fn network_header(
                     .cursor_pointer()
                     .hover(|s| s.text_color(ink))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
                         on_edit(edit_id.clone(), window, cx);
                     })
                     .child("edit"),
