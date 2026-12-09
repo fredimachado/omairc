@@ -328,8 +328,10 @@ impl Controller {
         {
             return false;
         }
+        // A read still out is not a refusal: `start` waits for it and connects once it settles.
         if matches!(saved.password, CredentialState::Loading)
             || matches!(saved.nickserv, CredentialState::Loading)
+            || self.profile_credentials_loading(profile)
         {
             return true;
         }
@@ -818,8 +820,11 @@ impl Controller {
         false
     }
 
+    /// Whether a keychain read that `startup_connect_allowed` depends on is still out. The
+    /// server password is checked whether or not the profile says one is saved, since a
+    /// legacy entry may hold one, so its read counts either way, as in `secret_unreadable`.
     fn profile_credentials_loading(&self, profile: &Profile) -> bool {
-        (profile.secret_saved && self.slot_read_loading(profile, PURPOSE_PASSWORD))
+        self.slot_read_loading(profile, PURPOSE_PASSWORD)
             || (profile.nickserv_saved && self.slot_read_loading(profile, PURPOSE_NICKSERV))
     }
 

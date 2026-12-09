@@ -120,7 +120,8 @@ impl Shell {
             let started = self
                 .controller
                 .connect_allowed_after_save(&applied_profile, &saved)
-                && self.controller.start(&network_id);
+                && (self.controller.start(&network_id)
+                    || self.controller.connects_after_keychain(&network_id));
             let close =
                 self.connect
                     .record_apply(saved.status, saved.password, saved.nickserv, started);

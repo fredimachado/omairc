@@ -3,7 +3,7 @@
 
 use crate::irc::viewnotify::ViewNotify;
 
-use super::controller::Controller;
+use super::controller::{Controller, KeychainWait};
 use super::snapshots::state_text;
 
 impl Controller {
@@ -39,6 +39,12 @@ impl Controller {
     /// counts as live, as it does in Qt. False for a network with no session.
     pub fn can_disconnect(&self, network_id: &str) -> bool {
         self.manager.is_live(network_id)
+    }
+
+    /// Whether `start` left `network_id` waiting on a keychain read, so it connects as soon
+    /// as the read settles. Apply counts that as started.
+    pub fn connects_after_keychain(&self, network_id: &str) -> bool {
+        self.keychain_waits.get(network_id) == Some(&KeychainWait::StartupConnect)
     }
 
     /// The connection word for `network_id`, or for the focused network when the id

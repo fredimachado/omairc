@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On a desktop whose keychain answers asynchronously (the Secret Service on
+  Linux), the first Connect of a network with no saved password saved it,
+  then refused with "The saved password could not be read from secure
+  storage." and connected only on a second press. It now waits for the
+  keychain and connects on the first press.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added
