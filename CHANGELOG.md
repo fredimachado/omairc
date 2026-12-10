@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The desktop Connect sheet's footer buttons centre their labels. An armed
+  `Remove <name>?` grows to fit the name, up to a limit past which the name
+  ends in `…` and the `?` still shows; a long name was cut with no sign.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added
