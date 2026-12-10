@@ -538,7 +538,8 @@ impl Shell {
             self.sidebar.focus = None;
         }
         // The controller dropped the selection with the network. The first row left takes
-        // it (the model only removes a network when another one has a conversation).
+        // it. With no conversation anywhere, the first network left shows its Status, and
+        // with no network left the window is as on a first run.
         if self.controller.selected().is_none() {
             let fallback = self
                 .sidebar_walk()
@@ -546,6 +547,15 @@ impl Shell {
                 .map(|row| row.conversation.clone());
             if let Some(target) = fallback {
                 self.select(target, cx);
+            } else if let Some(other) = self
+                .connect
+                .saved()
+                .iter()
+                .map(|profile| profile.network_id.clone())
+                .find(|id| self.controller.knows_network(id))
+            {
+                self.controller.open_status(&other);
+                self.sync_view(cx);
             }
         }
         self.drain_notifications(cx);

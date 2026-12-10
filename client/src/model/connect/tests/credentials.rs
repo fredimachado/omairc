@@ -254,8 +254,8 @@ fn focus_rehomes_when_a_forget_link_leaves_the_walk() {
     state.apply_forget_result(Secret::NickServ, CredentialState::Missing);
     assert_eq!(
         state.focus_after_forget(Secret::NickServ, &populated, false),
-        Some(Stop::Discard),
-        "with one network Remove is gone, so Discard is next"
+        Some(Stop::Remove),
+        "Remove is next, even for the only network"
     );
 
     let mut kept = stored("network-1", "irc.libera.chat", "fred");

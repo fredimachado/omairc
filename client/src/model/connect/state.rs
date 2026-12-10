@@ -466,14 +466,10 @@ impl ConnectState {
         self.phase() == DraftPhase::Clean
     }
 
-    /// Whether Remove can run on the selection. It must be saved, and another
-    /// saved network must have a conversation, so the shell always has one to show.
-    /// `populated` names the networks that hold a conversation.
-    pub fn can_remove(&self, populated: &[String]) -> bool {
+    /// Whether Remove can run on the selection: any saved network can go. The shell
+    /// moves the window to what is left, and the last one starts the sheet over.
+    pub fn can_remove(&self, _populated: &[String]) -> bool {
         self.is_saved(&self.selected)
-            && self.saved.iter().any(|profile| {
-                profile.network_id != self.selected && populated.contains(&profile.network_id)
-            })
     }
 
     /// Selects a saved network (Qt `select` through `selectSheetNetwork`). It is
@@ -663,8 +659,20 @@ impl ConnectState {
             .position(|profile| profile.network_id == removed)
             .unwrap_or(0);
         self.saved.remove(index);
-        let next = index.min(self.saved.len().saturating_sub(1));
-        self.enter_saved(&self.saved[next].network_id.clone());
+        if self.saved.is_empty() {
+            // The last network is gone: the sheet starts over as on a first run.
+            let first_run = Self::first_run();
+            self.selected = first_run.selected;
+            self.draft = first_run.draft;
+            self.origin = first_run.origin;
+            self.password_edited = false;
+            self.nickserv_edited = false;
+            self.remove_armed = false;
+            self.rail_armed = None;
+        } else {
+            let next = index.min(self.saved.len() - 1);
+            self.enter_saved(&self.saved[next].network_id.clone());
+        }
         self.settle();
         RemoveOutcome::Removed(removed)
     }

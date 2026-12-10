@@ -287,13 +287,44 @@ fn removing_selects_the_network_now_at_the_same_position() {
 }
 
 #[test]
-fn remove_is_refused_when_no_other_network_has_a_conversation() {
+fn remove_runs_though_no_other_network_has_a_conversation() {
     let (mut populated, mut state) = seeded();
     populated.retain(|id| id != "oftc");
-    assert!(!state.can_remove(&populated));
-    assert_eq!(state.remove(&populated), RemoveOutcome::Refused);
+    assert!(state.can_remove(&populated));
+    assert_eq!(state.remove(&populated), RemoveOutcome::Armed);
+    assert!(matches!(
+        state.remove(&populated),
+        RemoveOutcome::Removed(_)
+    ));
+    assert_eq!(stored_ids(&state).len(), 1);
+}
+
+#[test]
+fn removing_the_last_network_starts_over_as_a_first_run() {
+    let populated = vec!["network-1".to_string()];
+    let mut state = ConnectState::from_stored(&[stored("network-1", "irc.libera.chat", "fred")]);
+    assert_eq!(state.remove(&populated), RemoveOutcome::Armed);
+    assert_eq!(
+        state.remove(&populated),
+        RemoveOutcome::Removed("network-1".to_owned())
+    );
+    assert!(stored_ids(&state).is_empty());
+    assert!(state.setup_required(), "the sheet asks for a network again");
     assert!(!state.remove_armed());
-    assert_eq!(stored_ids(&state).len(), 2);
+    let first_run = ConnectState::first_run();
+    assert_eq!(
+        state.draft().host,
+        first_run.draft().host,
+        "the suggested network"
+    );
+    assert!(
+        !state.selected().is_empty(),
+        "the draft has an id for Apply to start"
+    );
+    assert!(
+        !state.can_remove(&populated),
+        "an unsaved draft cannot be removed"
+    );
 }
 
 #[test]

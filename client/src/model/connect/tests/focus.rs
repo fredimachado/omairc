@@ -54,12 +54,13 @@ fn the_connection_walk_follows_the_qt_focus_chain() {
 }
 
 #[test]
-fn the_walk_drops_add_while_dirty_and_remove_when_not_allowed() {
-    let (mut populated, mut state) = seeded();
+fn the_walk_drops_add_while_dirty_and_remove_for_an_unsaved_draft() {
+    let (populated, mut state) = seeded();
     state.set_text(ConnectField::Name, "edited");
     let stops = state.stops(&populated, false);
     assert!(!stops.contains(&Stop::AddNetwork));
-    populated.retain(|id| id != "oftc");
+    let (populated, mut state) = seeded();
+    state.add();
     assert!(!state.stops(&populated, false).contains(&Stop::Remove));
 }
 
