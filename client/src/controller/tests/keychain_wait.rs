@@ -13,6 +13,7 @@ use crate::storage::credentialstore::{
     MemoryCredentialStore, PendingRemovals, PURPOSE_PASSWORD, ReadSlot,
 };
 use crate::storage::profilestore::Profile;
+use crate::session::transport::{ConnectionState, Transport};
 use crate::storage::Backing;
 
 use super::credentials::{clock, complete_profile, Loopbacks, NET};
@@ -677,5 +678,109 @@ fn an_unreadable_registration_wait_is_dropped_without_a_refusal() {
         controller.last_error_for(NET),
         None,
         "only a startup connect says the password could not be read"
+    );
+}
+
+#[test]
+fn applying_a_network_with_no_saved_password_connects_on_the_first_press() {
+    // A durable keychain that holds nothing and answers each read after a moment, as the
+    // Secret Service does: the server-password check reads the current slot, then the
+    // legacy one, and the legacy read is still out when Apply starts the network.
+    let secrets = Arc::new(Mutex::new(MemoryCredentialStore::default()));
+    let delay = Duration::from_millis(100);
+    let store = DeferringCredentialStore::new(
+        Box::new(SlowMemoryStore {
+            secrets: Arc::clone(&secrets),
+            delay,
+            pending: PendingRemovals::default(),
+        }),
+        move |key| {
+            thread::sleep(delay);
+            secrets.lock().expect("lock").read(key)
+        },
+    );
+    let loopbacks = Loopbacks::default();
+    let mut controller =
+        Controller::with_backing(clock(), Box::new(loopbacks.clone()), Backing::Ephemeral);
+    controller.credentials = store;
+
+    // The shell's Apply: save, then start when the save allows it.
+    let outcome = controller.save_profile(complete_profile(), SecretEdits::default());
+    let saved = controller.profile(NET).expect("saved").clone();
+    let allowed = controller.connect_allowed_after_save(&saved, &outcome);
+    let started = allowed && (controller.start(NET) || controller.connects_after_keychain(NET));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !controller.keychain_waits.is_empty() && Instant::now() < deadline {
+        controller.poll_credential_reads();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        allowed,
+        "a save with no password to read lets Apply start the network"
+    );
+    assert!(
+        started,
+        "Apply counts the wait as started, so the sheet closes"
+    );
+    assert_eq!(controller.last_error_for(NET), None, "nothing was refused");
+    assert_ne!(
+        loopbacks.get(NET).state(),
+        ConnectionState::Disconnected,
+        "the first press connects, once the keychain has answered"
+    );
+}
+
+#[test]
+fn applying_a_new_host_to_a_network_with_no_saved_password_connects_on_the_first_press() {
+    // The keychain key carries the host, so a new host is a slot nobody has read yet:
+    // Apply's own check starts that read, and must wait for it rather than refuse.
+    let secrets = Arc::new(Mutex::new(MemoryCredentialStore::default()));
+    let delay = Duration::from_millis(100);
+    let store = DeferringCredentialStore::new(
+        Box::new(SlowMemoryStore {
+            secrets: Arc::clone(&secrets),
+            delay,
+            pending: PendingRemovals::default(),
+        }),
+        move |key| {
+            thread::sleep(delay);
+            secrets.lock().expect("lock").read(key)
+        },
+    );
+    let loopbacks = Loopbacks::default();
+    let mut controller =
+        Controller::with_backing(clock(), Box::new(loopbacks.clone()), Backing::Ephemeral);
+    controller.credentials = store;
+
+    let apply = |controller: &mut Controller, profile: Profile| {
+        let outcome = controller.save_profile(profile, SecretEdits::default());
+        let saved = controller.profile(NET).expect("saved").clone();
+        let started = controller.connect_allowed_after_save(&saved, &outcome)
+            && (controller.start(NET) || controller.connects_after_keychain(NET));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !controller.keychain_waits.is_empty() && Instant::now() < deadline {
+            controller.poll_credential_reads();
+            thread::sleep(Duration::from_millis(5));
+        }
+        started
+    };
+    assert!(
+        apply(&mut controller, complete_profile()),
+        "the first Apply starts"
+    );
+
+    let moved = Profile {
+        host: "other.example".to_owned(),
+        ..complete_profile()
+    };
+    assert!(
+        apply(&mut controller, moved),
+        "Apply on a new host starts too"
+    );
+    assert_eq!(controller.last_error_for(NET), None, "nothing was refused");
+    assert_ne!(
+        loopbacks.get(NET).state(),
+        ConnectionState::Disconnected,
+        "the new host connects on the first press"
     );
 }
