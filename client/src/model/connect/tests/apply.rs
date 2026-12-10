@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn apply_writes_the_name_and_nick_into_the_world() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Nick, "fred2");
     let profile = state.apply().expect("complete profile applies");
     assert_eq!(profile.network_id, "omarchy");
@@ -19,7 +19,7 @@ fn apply_writes_the_name_and_nick_into_the_world() {
 
 #[test]
 fn a_rename_that_clashes_adds_the_nick_and_a_clash_removed_drops_it() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     let labels = |state: &ConnectState| -> Vec<String> {
         state.rows().into_iter().map(|row| row.label).collect()
     };
@@ -40,7 +40,7 @@ fn a_rename_that_clashes_adds_the_nick_and_a_clash_removed_drops_it() {
 
 #[test]
 fn an_incomplete_draft_is_refused_and_changes_nothing() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     let before = state.saved().to_vec();
     state.set_text(ConnectField::Nick, "");
     assert_eq!(state.apply(), Err(Problem::MissingNick));
@@ -49,7 +49,7 @@ fn an_incomplete_draft_is_refused_and_changes_nothing() {
 
 #[test]
 fn apply_keeps_the_secret_text_until_the_sheet_closes() {
-    let (_populated, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::ServerPassword, "hunter2");
     assert_eq!(
         state
@@ -205,11 +205,4 @@ fn saving_keeps_the_fields_the_sheet_does_not_edit() {
         BTreeMap::from([("#lab".to_owned(), "pw".to_owned())]),
         "a key stays only while its channel is in the list"
     );
-}
-
-#[test]
-fn apply_never_changes_the_connection_state_of_the_world() {
-    let (populated, mut state) = seeded();
-    assert!(state.apply().is_ok());
-    assert_eq!(populated, ["omarchy", "oftc"]);
 }

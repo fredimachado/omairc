@@ -154,15 +154,14 @@ fn connect_remove_keeps_the_row_when_forget_sync_fails() {
         .collect();
     let mut state = ConnectState::from_stored(&stored);
     assert!(state.select(NET));
-    let populated = vec!["keep".to_owned(), NET.to_owned()];
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Armed
     );
 
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555))
         .expect("chmod dir");
-    let outcome = state.remove_with_forget(&populated, |id| controller.forget_network(id));
+    let outcome = state.remove_with_forget(|id| controller.forget_network(id));
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
         .expect("restore dir mode");
 
@@ -217,13 +216,12 @@ fn connect_remove_shows_format_error_when_conf_is_malformed() {
         .collect();
     let mut state = ConnectState::from_stored(&stored);
     assert!(state.select(NET));
-    let populated = vec!["keep".to_owned(), NET.to_owned()];
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Armed
     );
     assert_eq!(
-        state.remove_with_forget(&populated, |id| controller.forget_network(id)),
+        state.remove_with_forget(|id| controller.forget_network(id)),
         RemoveOutcome::Refused
     );
     assert!(state.is_saved(NET));
