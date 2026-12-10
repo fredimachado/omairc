@@ -10,10 +10,8 @@ mod focus;
 mod rail;
 mod stale;
 
-fn seeded() -> (Vec<String>, ConnectState) {
-    let state = ConnectState::seed(&demo_seeds());
-    let populated = vec!["omarchy".to_string(), "oftc".to_string()];
-    (populated, state)
+fn seeded() -> ConnectState {
+    ConnectState::seed(&demo_seeds())
 }
 
 fn stored_ids(state: &ConnectState) -> Vec<String> {

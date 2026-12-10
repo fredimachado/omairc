@@ -361,17 +361,12 @@ impl ConnectState {
     /// from the walk. Prefers the remaining forget link when still listed; else the next
     /// footer stop among Remove, Discard, and Apply. Returns `None` when the activated link
     /// is still in `stops` (a refused delete) or no candidate remains.
-    pub fn focus_after_forget(
-        &self,
-        slot: Secret,
-        populated: &[String],
-        disconnectable: bool,
-    ) -> Option<Stop> {
+    pub fn focus_after_forget(&self, slot: Secret, disconnectable: bool) -> Option<Stop> {
         let vanished = match slot {
             Secret::Password => Stop::ForgetPassword,
             Secret::NickServ => Stop::ForgetNickServ,
         };
-        let stops = self.stops(populated, disconnectable);
+        let stops = self.stops(disconnectable);
         if stops.contains(&vanished) {
             return None;
         }
@@ -466,14 +461,10 @@ impl ConnectState {
         self.phase() == DraftPhase::Clean
     }
 
-    /// Whether Remove can run on the selection. It must be saved, and another
-    /// saved network must have a conversation, so the shell always has one to show.
-    /// `populated` names the networks that hold a conversation.
-    pub fn can_remove(&self, populated: &[String]) -> bool {
+    /// Whether Remove can run on the selection: any saved network can go. The shell
+    /// moves the window to what is left, and the last one starts the sheet over.
+    pub fn can_remove(&self) -> bool {
         self.is_saved(&self.selected)
-            && self.saved.iter().any(|profile| {
-                profile.network_id != self.selected && populated.contains(&profile.network_id)
-            })
     }
 
     /// Selects a saved network (Qt `select` through `selectSheetNetwork`). It is
@@ -608,10 +599,9 @@ impl ConnectState {
     /// the button. The second removes the selected saved network and selects the
     /// network now at its position, or the last one. Equivalent to
     /// [`complete_remove`] with [`Status::Written`]. Prefer [`remove_with_forget`]
-    /// when a controller forget runs between the presses. `populated` names the
-    /// networks with a conversation.
-    pub fn remove(&mut self, populated: &[String]) -> RemoveOutcome {
-        self.complete_remove(populated, Status::Written)
+    /// when a controller forget runs between the presses.
+    pub fn remove(&mut self) -> RemoveOutcome {
+        self.complete_remove(Status::Written)
     }
 
     /// Armed commit path: on the second press, calls `forget` with the selected
@@ -620,17 +610,13 @@ impl ConnectState {
     /// `|id| controller.forget_network(id)`. Hard-coding [`Status::Written`] here
     /// instead of using the closure's result fails the AccessError / FormatError
     /// unit tests that drive this helper.
-    pub fn remove_with_forget(
-        &mut self,
-        populated: &[String],
-        forget: impl FnOnce(&str) -> Status,
-    ) -> RemoveOutcome {
-        if !self.remove_armed || !self.can_remove(populated) {
-            return self.complete_remove(populated, Status::Written);
+    pub fn remove_with_forget(&mut self, forget: impl FnOnce(&str) -> Status) -> RemoveOutcome {
+        if !self.remove_armed || !self.can_remove() {
+            return self.complete_remove(Status::Written);
         }
         let network_id = self.selected.clone();
         let status = forget(&network_id);
-        self.complete_remove(populated, status)
+        self.complete_remove(status)
     }
 
     /// Finishes a Remove after the forget attempt. [`Status::Written`] drops the
@@ -639,8 +625,8 @@ impl ConnectState {
     /// failed Apply would (`apply_sentence`). Other statuses keep the row without
     /// a sentence. Prefer [`remove_with_forget`], which calls forget then this
     /// helper, so a blocked Sync cannot hide the row.
-    pub fn complete_remove(&mut self, populated: &[String], status: Status) -> RemoveOutcome {
-        if !self.can_remove(populated) {
+    pub fn complete_remove(&mut self, status: Status) -> RemoveOutcome {
+        if !self.can_remove() {
             self.remove_armed = false;
             return RemoveOutcome::Refused;
         }
@@ -663,8 +649,20 @@ impl ConnectState {
             .position(|profile| profile.network_id == removed)
             .unwrap_or(0);
         self.saved.remove(index);
-        let next = index.min(self.saved.len().saturating_sub(1));
-        self.enter_saved(&self.saved[next].network_id.clone());
+        if self.saved.is_empty() {
+            // The last network is gone: the sheet starts over as on a first run.
+            let first_run = Self::first_run();
+            self.selected = first_run.selected;
+            self.draft = first_run.draft;
+            self.origin = first_run.origin;
+            self.password_edited = false;
+            self.nickserv_edited = false;
+            self.remove_armed = false;
+            self.rail_armed = None;
+        } else {
+            let next = index.min(self.saved.len() - 1);
+            self.enter_saved(&self.saved[next].network_id.clone());
+        }
         self.settle();
         RemoveOutcome::Removed(removed)
     }
@@ -684,7 +682,7 @@ impl ConnectState {
     /// Every focus stop on the showing tab, in Tab order. Remove is listed only
     /// when `can_remove` allows it, Add only when `can_add` does, and Disconnect only
     /// when `disconnectable` says the selected network's session can be stopped.
-    pub fn stops(&self, populated: &[String], disconnectable: bool) -> Vec<Stop> {
+    pub fn stops(&self, disconnectable: bool) -> Vec<Stop> {
         let mut stops = vec![
             Stop::Tab(ConnectTab::Connection),
             Stop::Tab(ConnectTab::Preferences),
@@ -727,7 +725,7 @@ impl ConnectState {
                 if self.can_forget(Secret::NickServ) {
                     stops.push(Stop::ForgetNickServ);
                 }
-                if self.can_remove(populated) {
+                if self.can_remove() {
                     stops.push(Stop::Remove);
                 }
                 stops.push(Stop::Discard);
@@ -753,12 +751,11 @@ impl ConnectState {
     /// goes to the first stop and Shift+Tab to the last.
     pub fn step_stop(
         &self,
-        populated: &[String],
         disconnectable: bool,
         from: Option<&Stop>,
         backwards: bool,
     ) -> Option<Stop> {
-        let stops = self.stops(populated, disconnectable);
+        let stops = self.stops(disconnectable);
         if stops.is_empty() {
             return None;
         }

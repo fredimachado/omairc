@@ -50,6 +50,7 @@ wait-title --exact "chat.freenode.net Status"
 - Discard on first run restores the suggested Freenode defaults. It does not close the sheet. An incomplete saved profile still opens Connect, but the fields follow that stored draft, not `suggested()`. Isolated `control-omairc launch` uses empty XDG, so it is first-run suggested values. A stored profile with no name uses the host as the name. Name and Host stay independent after that: changing Host does not update Name, so a legacy profile keeps the original host in Name until you edit it.
 - Apply on the compiled window starts a real IRC session. That is not this feature's proof, and it does not restore the seeded `#omarchy` sidebar.
 - Seeded conversation recipes need `control-omairc launch --demo-server`. They do not start from this sheet.
+- Remove is offered on every saved network, the only one included, in both clients. Removing the last network starts the sheet over as on a first run.
 - NickServ sits in the Tab order after Password. Forget links appear only when a stored secret exists. First run skips Add network, Forget, and Remove.
 - Enter on a network row selects that network. A second Enter or Ctrl+Return Applies. Enter on Discard, Add network, or Forget activates that control.
 - Disconnect stops the selected live or reconnecting session. The sheet stays open. The profile and Connect automatically on startup stay as saved. Apply starts that network again.

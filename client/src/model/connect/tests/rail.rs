@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn select_moves_to_a_saved_network_when_clean() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.select("oftc"));
     assert_eq!(state.selected(), "oftc");
     assert_eq!(state.draft().nick, "oak");
@@ -15,7 +15,7 @@ fn select_moves_to_a_saved_network_when_clean() {
 
 #[test]
 fn select_is_refused_while_the_draft_is_dirty_as_in_qt() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Name, "edited");
     assert!(!state.select("oftc"));
     assert_eq!(state.selected(), "omarchy");
@@ -24,8 +24,8 @@ fn select_is_refused_while_the_draft_is_dirty_as_in_qt() {
 
 #[test]
 fn selecting_resets_remove_armed() {
-    let (populated, mut state) = seeded();
-    assert_eq!(state.remove(&populated), RemoveOutcome::Armed);
+    let mut state = seeded();
+    assert_eq!(state.remove(), RemoveOutcome::Armed);
     assert!(state.remove_armed());
     state.select("oftc");
     assert!(!state.remove_armed());
@@ -33,7 +33,7 @@ fn selecting_resets_remove_armed() {
 
 #[test]
 fn alt_arrows_walk_the_rail_and_wrap() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(state.walk_network(1).as_deref(), Some("oftc"));
     assert_eq!(state.selected(), "oftc");
     assert_eq!(
@@ -50,7 +50,7 @@ fn alt_arrows_walk_the_rail_and_wrap() {
 
 #[test]
 fn walking_while_dirty_reports_the_row_but_keeps_the_selection() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Host, "edited.example");
     assert_eq!(state.walk_network(1).as_deref(), Some("oftc"));
     assert_eq!(state.selected(), "omarchy");
@@ -58,7 +58,7 @@ fn walking_while_dirty_reports_the_row_but_keeps_the_selection() {
 
 #[test]
 fn rail_enter_selects_and_arms_then_applies() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(state.rail_enter("oftc"), RailEnter::Selected);
     assert_eq!(state.selected(), "oftc");
     assert_eq!(state.rail_enter("oftc"), RailEnter::Apply);
@@ -66,7 +66,7 @@ fn rail_enter_selects_and_arms_then_applies() {
 
 #[test]
 fn leaving_the_rail_disarms_enter() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.rail_enter("oftc");
     state.rail_left();
     assert_eq!(state.rail_enter("oftc"), RailEnter::Selected);
@@ -74,14 +74,14 @@ fn leaving_the_rail_disarms_enter() {
 
 #[test]
 fn an_unselected_row_enter_arms_but_does_not_apply() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(state.rail_enter("oftc"), RailEnter::Selected);
     assert_eq!(state.rail_enter("omarchy"), RailEnter::Selected);
 }
 
 #[test]
 fn add_makes_an_unsaved_draft_with_qt_defaults() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.add());
     let draft = state.draft();
     assert_eq!(draft.host, "");
@@ -98,7 +98,7 @@ fn add_makes_an_unsaved_draft_with_qt_defaults() {
 
 #[test]
 fn the_draft_row_is_listed_last_as_new_network() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.add();
     let rows = state.rows();
     assert_eq!(rows.len(), 3);
@@ -110,7 +110,7 @@ fn the_draft_row_is_listed_last_as_new_network() {
 
 #[test]
 fn add_is_refused_while_dirty_or_on_an_unsaved_draft() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Name, "edited");
     assert!(!state.add());
     assert_eq!(state.rows().len(), 2);
@@ -121,7 +121,7 @@ fn add_is_refused_while_dirty_or_on_an_unsaved_draft() {
 
 #[test]
 fn discard_of_an_unsaved_draft_returns_to_the_network_it_came_from() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.select("oftc");
     state.add();
     state.discard();
@@ -132,7 +132,7 @@ fn discard_of_an_unsaved_draft_returns_to_the_network_it_came_from() {
 
 #[test]
 fn discard_of_a_saved_network_reverts_its_edits() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Name, "edited");
     state.discard();
     assert_eq!(state.draft().name, "");
@@ -142,9 +142,9 @@ fn discard_of_a_saved_network_reverts_its_edits() {
 
 #[test]
 fn discard_clears_remove_armed_and_secrets() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::ServerPassword, "pw");
-    state.remove(&populated);
+    state.remove();
     state.discard();
     assert!(!state.remove_armed());
     assert_eq!(state.text(ConnectField::ServerPassword), "");
@@ -152,7 +152,7 @@ fn discard_clears_remove_armed_and_secrets() {
 
 #[test]
 fn applying_a_new_network_adds_it_to_the_world_with_its_colour() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.add());
     state.set_text(ConnectField::Host, "irc.libera.example");
     state.set_text(ConnectField::Nick, "zed");
@@ -167,7 +167,7 @@ fn applying_a_new_network_adds_it_to_the_world_with_its_colour() {
 
 #[test]
 fn a_new_network_with_the_demo_host_gets_the_nick_suffix() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.add());
     state.set_text(ConnectField::Host, "irc.example");
     state.set_text(ConnectField::Nick, "zed");
@@ -185,7 +185,7 @@ fn a_new_network_with_the_demo_host_gets_the_nick_suffix() {
 
 #[test]
 fn a_second_new_network_gets_the_next_free_colour_and_id() {
-    let (_populated, mut state) = seeded();
+    let mut state = seeded();
     state.add();
     state.set_text(ConnectField::Host, "a.example");
     state.set_text(ConnectField::Nick, "fred");
@@ -197,11 +197,11 @@ fn a_second_new_network_gets_the_next_free_colour_and_id() {
 
 #[test]
 fn remove_arms_on_the_first_press_and_removes_on_the_second() {
-    let (populated, mut state) = seeded();
-    assert_eq!(state.remove(&populated), RemoveOutcome::Armed);
+    let mut state = seeded();
+    assert_eq!(state.remove(), RemoveOutcome::Armed);
     assert_eq!(stored_ids(&state), ["omarchy", "oftc"]);
     assert_eq!(
-        state.remove(&populated),
+        state.remove(),
         RemoveOutcome::Removed("omarchy".to_string())
     );
     assert_eq!(stored_ids(&state), ["oftc"]);
@@ -215,13 +215,13 @@ fn remove_arms_on_the_first_press_and_removes_on_the_second() {
 /// Written despite a failed forget) drops the row and fails this test.
 #[test]
 fn remove_with_forget_keeps_the_row_on_access_error() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Armed
     );
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::AccessError),
+        state.remove_with_forget(|_| Status::AccessError),
         RemoveOutcome::Refused
     );
     assert_eq!(stored_ids(&state), ["omarchy", "oftc"]);
@@ -237,13 +237,13 @@ fn remove_with_forget_keeps_the_row_on_access_error() {
 /// FormatError must show Apply's read sentence, not the write sentence.
 #[test]
 fn remove_with_forget_shows_the_format_error_sentence() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Armed
     );
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::FormatError),
+        state.remove_with_forget(|_| Status::FormatError),
         RemoveOutcome::Refused
     );
     assert!(state.is_saved("omarchy"));
@@ -255,13 +255,13 @@ fn remove_with_forget_shows_the_format_error_sentence() {
 
 #[test]
 fn remove_with_forget_drops_the_row_when_forget_writes() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Armed
     );
     assert_eq!(
-        state.remove_with_forget(&populated, |_| Status::Written),
+        state.remove_with_forget(|_| Status::Written),
         RemoveOutcome::Removed("omarchy".to_string())
     );
     assert_eq!(stored_ids(&state), ["oftc"]);
@@ -271,13 +271,10 @@ fn remove_with_forget_drops_the_row_when_forget_writes() {
 
 #[test]
 fn removing_selects_the_network_now_at_the_same_position() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     state.select("oftc");
-    state.remove(&populated);
-    assert_eq!(
-        state.remove(&populated),
-        RemoveOutcome::Removed("oftc".into())
-    );
+    state.remove();
+    assert_eq!(state.remove(), RemoveOutcome::Removed("oftc".into()));
     assert_eq!(
         state.selected(),
         "omarchy",
@@ -287,21 +284,44 @@ fn removing_selects_the_network_now_at_the_same_position() {
 }
 
 #[test]
-fn remove_is_refused_when_no_other_network_has_a_conversation() {
-    let (mut populated, mut state) = seeded();
-    populated.retain(|id| id != "oftc");
-    assert!(!state.can_remove(&populated));
-    assert_eq!(state.remove(&populated), RemoveOutcome::Refused);
+fn remove_runs_though_no_other_network_has_a_conversation() {
+    let mut state = seeded();
+    assert!(state.can_remove());
+    assert_eq!(state.remove(), RemoveOutcome::Armed);
+    assert!(matches!(state.remove(), RemoveOutcome::Removed(_)));
+    assert_eq!(stored_ids(&state).len(), 1);
+}
+
+#[test]
+fn removing_the_last_network_starts_over_as_a_first_run() {
+    let mut state = ConnectState::from_stored(&[stored("network-1", "irc.libera.chat", "fred")]);
+    assert_eq!(state.remove(), RemoveOutcome::Armed);
+    assert_eq!(
+        state.remove(),
+        RemoveOutcome::Removed("network-1".to_owned())
+    );
+    assert!(stored_ids(&state).is_empty());
+    assert!(state.setup_required(), "the sheet asks for a network again");
     assert!(!state.remove_armed());
-    assert_eq!(stored_ids(&state).len(), 2);
+    let first_run = ConnectState::first_run();
+    assert_eq!(
+        state.draft().host,
+        first_run.draft().host,
+        "the suggested network"
+    );
+    assert!(
+        !state.selected().is_empty(),
+        "the draft has an id for Apply to start"
+    );
+    assert!(!state.can_remove(), "an unsaved draft cannot be removed");
 }
 
 #[test]
 fn remove_is_refused_for_an_unsaved_draft() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     state.add();
-    assert!(!state.can_remove(&populated));
-    assert_eq!(state.remove(&populated), RemoveOutcome::Refused);
+    assert!(!state.can_remove());
+    assert_eq!(state.remove(), RemoveOutcome::Refused);
 }
 
 #[test]
@@ -318,7 +338,7 @@ fn a_first_run_draft_takes_a_fresh_network_id_so_apply_has_a_network() {
 
 #[test]
 fn rail_stops_are_the_rows_then_add_while_it_shows() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(
         state.rail_stops(),
         vec![
@@ -337,7 +357,7 @@ fn rail_stops_are_the_rows_then_add_while_it_shows() {
 
 #[test]
 fn rail_up_and_down_clamp_at_the_ends_without_wrapping() {
-    let (_, state) = seeded();
+    let state = seeded();
     let first = Stop::Network("omarchy".into());
     let add = Stop::AddNetwork;
     assert_eq!(state.rail_step(&first, -1), Some(first.clone()));
@@ -351,7 +371,7 @@ fn rail_up_and_down_clamp_at_the_ends_without_wrapping() {
 
 #[test]
 fn rail_home_and_end_are_its_first_and_last_stops() {
-    let (_, state) = seeded();
+    let state = seeded();
     assert_eq!(
         state.rail_edge(false),
         Some(Stop::Network("omarchy".into()))
@@ -361,7 +381,7 @@ fn rail_home_and_end_are_its_first_and_last_stops() {
 
 #[test]
 fn a_refused_switch_raises_the_notice_until_the_draft_is_settled() {
-    let (_populated, mut state) = seeded();
+    let mut state = seeded();
     assert!(!state.switch_refused());
     state.set_text(ConnectField::Host, "edited.example");
     assert!(!state.select("oftc"));
@@ -380,7 +400,7 @@ fn a_refused_switch_raises_the_notice_until_the_draft_is_settled() {
 
 #[test]
 fn a_switch_that_moves_clears_the_notice() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Host, "edited.example");
     state.select("oftc");
     assert!(state.switch_refused());
@@ -392,7 +412,7 @@ fn a_switch_that_moves_clears_the_notice() {
 
 #[test]
 fn a_no_op_select_is_not_a_refusal() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Name, "edited");
     assert!(!state.select("omarchy"), "the same row is not a move");
     assert!(!state.switch_refused(), "and it is not a refused switch");
@@ -405,7 +425,7 @@ fn a_no_op_select_is_not_a_refusal() {
 
 #[test]
 fn discard_of_an_added_network_whose_origin_is_gone_falls_to_the_first_saved() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.select("oftc");
     state.add();
     state.saved.retain(|profile| profile.network_id != "oftc");
@@ -417,7 +437,7 @@ fn discard_of_an_added_network_whose_origin_is_gone_falls_to_the_first_saved() {
 
 #[test]
 fn a_dirty_or_added_draft_refuses_a_switch_and_raises_the_notice() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.select("oftc"), "a clean draft moves");
     assert!(!state.switch_refused());
 
@@ -434,7 +454,7 @@ fn a_dirty_or_added_draft_refuses_a_switch_and_raises_the_notice() {
 
 #[test]
 fn apply_of_an_added_network_ends_the_added_phase() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.select("oftc");
     assert!(state.add());
     state.set_text(ConnectField::Host, "irc.libera.example");
@@ -450,7 +470,7 @@ fn apply_of_an_added_network_ends_the_added_phase() {
 
 #[test]
 fn phase_is_clean_dirty_or_added() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     assert_eq!(state.phase(), DraftPhase::Clean);
     state.set_text(ConnectField::Host, "edited.example");
     assert_eq!(state.phase(), DraftPhase::Dirty);
@@ -468,7 +488,7 @@ fn phase_is_clean_dirty_or_added() {
 
 #[test]
 fn the_draft_origin_follows_the_selection_through_every_transition() {
-    let (populated, mut state) = seeded();
+    let mut state = seeded();
     assert!(state.origin_consistent());
     state.select("oftc");
     assert!(state.origin_consistent());
@@ -481,11 +501,8 @@ fn the_draft_origin_follows_the_selection_through_every_transition() {
     state.set_text(ConnectField::Nick, "zed");
     state.apply().expect("complete");
     assert!(state.origin_consistent());
-    state.remove(&populated);
-    assert_eq!(
-        state.remove(&populated),
-        RemoveOutcome::Removed("network-1".into())
-    );
+    state.remove();
+    assert_eq!(state.remove(), RemoveOutcome::Removed("network-1".into()));
     assert!(state.origin_consistent());
 
     let first_run = ConnectState::first_run();

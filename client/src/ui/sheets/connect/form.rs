@@ -254,10 +254,9 @@ mod tests {
     /// order. Scrolling a focused field into view depends on both.
     #[test]
     fn form_rows_follow_the_tab_order() {
-        let populated = vec!["omarchy".to_string(), "oftc".to_string()];
         let state = ConnectState::seed(&demo_seeds());
         let rows: Vec<usize> = state
-            .stops(&populated, false)
+            .stops(false)
             .iter()
             .filter(|stop| !matches!(stop, Stop::Tab(_)))
             .filter_map(|stop| match stop {

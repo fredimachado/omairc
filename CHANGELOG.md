@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove in the desktop Connect sheet works on any saved network, as it does
+  in the terminal client. It was offered only while another saved network had
+  a conversation open, so the only network could never be removed. Removing
+  the network on screen moves the window to another conversation, or to the
+  Status of a network left; removing the last one starts the sheet over as on
+  a first run.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added

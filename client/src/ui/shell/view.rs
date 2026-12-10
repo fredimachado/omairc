@@ -149,18 +149,6 @@ impl Shell {
         build_network_headers(&self.controller, &self.connect, rows)
     }
 
-    /// The networks that hold at least one conversation (the Connect sheet's Remove
-    /// check needs them).
-    pub fn populated_networks(&self) -> Vec<String> {
-        let mut ids: Vec<String> = Vec::new();
-        for row in self.controller.conversations() {
-            if !ids.contains(&row.key.network_id) {
-                ids.push(row.key.network_id);
-            }
-        }
-        ids
-    }
-
     /// The channel row `name` names on `network_id`, if the network has one. Channel names
     /// match ignoring ASCII case, and a direct message never matches.
     pub fn find_channel(&self, network_id: &str, name: &str) -> Option<ConversationRef> {

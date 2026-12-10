@@ -410,7 +410,6 @@ impl Render for Shell {
         // window, so they are registered here, once.
         self.watch_window_activity(window, cx);
 
-        let populated = self.populated_networks();
         let disconnectable = self.connect_disconnectable();
         // Connect's focus. The stops on the showing tab get their handles, then the focus
         // request a Tab, an open or a tab cycle left is applied. The stop that holds focus
@@ -418,7 +417,7 @@ impl Render for Shell {
         // the fields show the draft.
         let mut connect_focused: Option<Stop> = None;
         if self.connect_open {
-            let stops = self.connect.stops(&populated, disconnectable);
+            let stops = self.connect.stops(disconnectable);
             self.connect_ui.ensure(cx, &stops);
             if let Some(stop) = self.connect.take_focus_request() {
                 self.connect_ui.ensure(cx, std::slice::from_ref(&stop));
@@ -757,7 +756,6 @@ impl Render for Shell {
             .when(self.connect_open, |this| {
                 this.child(render_connect(&ConnectView {
                     state: &self.connect,
-                    populated: &populated,
                     disconnectable,
                     prefs: self.controller.preferences(),
                     controls: &self.connect_ui,

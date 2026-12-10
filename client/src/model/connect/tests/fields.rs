@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn seed_mirrors_each_demo_network_as_qt_seeds_it() {
-    let (_, state) = seeded();
+    let state = seeded();
     assert_eq!(stored_ids(&state), ["omarchy", "oftc"]);
     assert_eq!(state.selected(), "omarchy");
     let omarchy = &state.saved()[0];
@@ -24,7 +24,7 @@ fn seed_mirrors_each_demo_network_as_qt_seeds_it() {
 
 #[test]
 fn a_seeded_draft_is_clean_and_applicable() {
-    let (_, state) = seeded();
+    let state = seeded();
     assert!(!state.dirty());
     assert_eq!(state.problem(), None);
     assert_eq!(state.draft(), &state.saved()[0]);
@@ -32,7 +32,7 @@ fn a_seeded_draft_is_clean_and_applicable() {
 
 #[test]
 fn rail_labels_match_the_sidebar_names_of_the_demo() {
-    let (_, state) = seeded();
+    let state = seeded();
     let labels: Vec<String> = state.rows().into_iter().map(|row| row.label).collect();
     // Both demo networks answer for the host, so the clash rule adds each nick: the
     // same names the sidebar draws.
@@ -143,7 +143,7 @@ fn problem_text_matches_qt() {
 
 #[test]
 fn an_empty_nick_disables_apply_with_qt_wording() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Nick, "");
     assert_eq!(state.problem(), Some(Problem::MissingNick));
     assert_eq!(state.problem().map(Problem::text), Some("Nick is required"));
@@ -188,7 +188,7 @@ fn port_numbers_parse_like_qt_numbers_for_whole_values() {
 
 #[test]
 fn a_nick_with_a_space_cannot_be_sent() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Nick, "fr ed");
     assert_eq!(state.problem(), Some(Problem::UnsendableIdentity));
     state.set_text(ConnectField::Nick, "fr\0ed");
@@ -197,7 +197,7 @@ fn a_nick_with_a_space_cannot_be_sent() {
 
 #[test]
 fn username_and_real_name_are_checked_when_given() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Username, "fr ed");
     assert_eq!(state.problem(), Some(Problem::UnsendableIdentity));
     state.set_text(ConnectField::Username, "fred");
@@ -271,7 +271,7 @@ fn normalized_trims_text_and_drops_secrets() {
 
 #[test]
 fn editing_makes_the_draft_dirty_and_typing_it_back_clears_it() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Name, "libera");
     assert!(state.dirty());
     state.set_text(ConnectField::Name, "");
@@ -280,14 +280,14 @@ fn editing_makes_the_draft_dirty_and_typing_it_back_clears_it() {
 
 #[test]
 fn surrounding_spaces_are_not_an_edit() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::Host, "irc.example ");
     assert!(!state.dirty(), "Qt compares the normalized profiles");
 }
 
 #[test]
 fn secrets_do_not_make_the_draft_dirty() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     state.set_text(ConnectField::ServerPassword, "hunter2");
     assert!(!state.dirty());
     assert_eq!(state.text(ConnectField::ServerPassword), "hunter2");
@@ -295,7 +295,7 @@ fn secrets_do_not_make_the_draft_dirty() {
 
 #[test]
 fn every_text_field_reads_back_what_was_typed() {
-    let (_, mut state) = seeded();
+    let mut state = seeded();
     let fields = [
         (ConnectField::Name, "n"),
         (ConnectField::Host, "h"),
