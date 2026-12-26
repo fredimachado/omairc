@@ -477,6 +477,14 @@ func (s *Session) NetworkID() string { return s.config.NetworkID }
 // Name returns the resolved display name.
 func (s *Session) Name() string { return s.config.resolvedName() }
 
+// SetName renames the network without touching the connection. The roster
+// reads Name, so a renamed profile shows at once and stays connected.
+func (s *Session) SetName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.config.Name = name
+}
+
 // Host returns the configured host.
 func (s *Session) Host() string { return s.config.Host }
 

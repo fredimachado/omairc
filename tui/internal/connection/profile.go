@@ -284,6 +284,16 @@ func profilesEqual(left, right NetworkProfile) bool {
 		left.AvatarURL == right.AvatarURL
 }
 
+// sessionProfilesEqual is profilesEqual without the fields a session does not
+// connect with: the name (renamed in place), the icon colour, and
+// ConnectOnStartup. Apply keeps a running session when only those change.
+func sessionProfilesEqual(left, right NetworkProfile) bool {
+	left.Name, right.Name = "", ""
+	left.IconColor, right.IconColor = 0, 0
+	left.ConnectOnStartup, right.ConnectOnStartup = false, false
+	return profilesEqual(left, right)
+}
+
 // splitAutojoinTokens splits on runs of commas and whitespace, dropping empty
 // fields exactly like a Qt split on "[,\s]+" with Qt::SkipEmptyParts.
 func splitAutojoinTokens(value string) []string {
