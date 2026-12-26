@@ -182,8 +182,6 @@ fn saved_networks_with_none_complete_still_require_setup() {
 #[test]
 fn saving_keeps_the_fields_the_sheet_does_not_edit() {
     let existing = StoredProfile {
-        account: "fred-acct".to_owned(),
-        bouncer_network: "bnc".to_owned(),
         avatar_url: "https://omairc.app/omairc128.png".to_owned(),
         autojoin_channels: vec!["#lab".to_owned(), "#omarchy".to_owned()],
         autojoin_keys: BTreeMap::from([
@@ -196,8 +194,6 @@ fn saving_keeps_the_fields_the_sheet_does_not_edit() {
         Some(&existing),
         crate::irc::casemapping::IrcCaseMapping::default(),
     );
-    assert_eq!(saved.account, "fred-acct");
-    assert_eq!(saved.bouncer_network, "bnc");
     assert_eq!(saved.avatar_url, "https://omairc.app/omairc128.png");
     assert_eq!(saved.autojoin_channels, ["#lab", "#omarchy"]);
     assert_eq!(
@@ -205,6 +201,39 @@ fn saving_keeps_the_fields_the_sheet_does_not_edit() {
         BTreeMap::from([("#lab".to_owned(), "pw".to_owned())]),
         "a key stays only while its channel is in the list"
     );
+}
+
+#[test]
+fn the_account_and_bouncer_network_load_edit_and_clear() {
+    let existing = StoredProfile {
+        account: "fred-acct".to_owned(),
+        bouncer_network: "libera".to_owned(),
+        ..stored("network-1", "bnc.example", "fred")
+    };
+    let save = |state: &mut ConnectState| {
+        let applied = state.apply().expect("complete profile applies");
+        applied.to_stored(
+            Some(&existing),
+            crate::irc::casemapping::IrcCaseMapping::default(),
+        )
+    };
+    let mut state = ConnectState::from_stored(std::slice::from_ref(&existing));
+    assert_eq!(state.text(ConnectField::Account), "fred-acct");
+    assert_eq!(state.text(ConnectField::BouncerNetwork), "libera");
+    assert!(!state.dirty());
+    assert_eq!(save(&mut state).sasl_account(), "fred-acct/libera");
+
+    state.set_text(ConnectField::Account, " other ");
+    state.set_text(ConnectField::BouncerNetwork, " oftc ");
+    assert!(state.dirty());
+    assert_eq!(save(&mut state).sasl_account(), "other/oftc", "trimmed");
+
+    state.set_text(ConnectField::Account, "");
+    state.set_text(ConnectField::BouncerNetwork, "");
+    let cleared = save(&mut state);
+    assert_eq!(cleared.account, "", "clearing does not bring the old value back");
+    assert_eq!(cleared.bouncer_network, "");
+    assert_eq!(cleared.sasl_account(), "fred", "the nick is the fallback");
 }
 
 #[test]

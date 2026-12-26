@@ -21,7 +21,7 @@ fn ctrl_tab_steps_the_tab_and_asks_for_its_button() {
 }
 
 #[test]
-fn the_connection_walk_follows_the_qt_focus_chain() {
+fn the_connection_walk_follows_the_form_order() {
     let (populated, state) = seeded();
     let stops = state.stops(&populated, false);
     assert_eq!(
@@ -42,6 +42,10 @@ fn the_connection_walk_follows_the_qt_focus_chain() {
             Stop::Field(ConnectField::RealName),
             Stop::Field(ConnectField::Autojoin),
             Stop::ConnectOnStartup,
+            Stop::FieldHelp(ConnectField::Account),
+            Stop::Field(ConnectField::Account),
+            Stop::FieldHelp(ConnectField::BouncerNetwork),
+            Stop::Field(ConnectField::BouncerNetwork),
             Stop::FieldHelp(ConnectField::ServerPassword),
             Stop::Field(ConnectField::ServerPassword),
             Stop::FieldHelp(ConnectField::NickServPassword),

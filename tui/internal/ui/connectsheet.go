@@ -35,6 +35,8 @@ const (
 	fieldRealname
 	fieldAutojoin
 	fieldConnectOnStartup
+	fieldAccount
+	fieldBouncerNetwork
 	fieldServerPassword
 	fieldNickServPassword
 	connectFieldCount
@@ -50,6 +52,8 @@ var connectFieldLabels = [connectFieldCount]string{
 	fieldRealname:         "Real name",
 	fieldAutojoin:         "Autojoin",
 	fieldConnectOnStartup: "Connect automatically",
+	fieldAccount:          "Account",
+	fieldBouncerNetwork:   "Bouncer network",
 	fieldServerPassword:   "Server password",
 	fieldNickServPassword: "NickServ password",
 }
@@ -429,7 +433,8 @@ func (m *Model) stopIsText(stop connectStop) (isText, isSecret bool) {
 		return false, false
 	}
 	switch connectField(stop.index) {
-	case fieldName, fieldHost, fieldPort, fieldNick, fieldUsername, fieldRealname, fieldAutojoin:
+	case fieldName, fieldHost, fieldPort, fieldNick, fieldUsername, fieldRealname, fieldAutojoin,
+		fieldAccount, fieldBouncerNetwork:
 		return true, false
 	case fieldServerPassword, fieldNickServPassword:
 		return true, true
@@ -470,6 +475,10 @@ func (m *Model) stopText(stop connectStop) string {
 		return m.conn.Realname()
 	case fieldAutojoin:
 		return m.conn.Autojoin()
+	case fieldAccount:
+		return m.conn.Account()
+	case fieldBouncerNetwork:
+		return m.conn.BouncerNetwork()
 	}
 	return ""
 }
@@ -531,6 +540,10 @@ func (m *Model) commitSheetField() {
 		m.conn.SetRealname(value)
 	case fieldAutojoin:
 		m.conn.SetAutojoin(value)
+	case fieldAccount:
+		m.conn.SetAccount(value)
+	case fieldBouncerNetwork:
+		m.conn.SetBouncerNetwork(value)
 	case fieldServerPassword:
 		m.conn.SetPassword(value)
 	case fieldNickServPassword:

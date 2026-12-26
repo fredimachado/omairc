@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Connect sheet in both clients has Account and Bouncer network fields,
+  above the passwords. SASL logs in as `account/network` (or the nick when
+  Account is empty), so a soju or ZNC login can pick its upstream network
+  without editing the settings file.
+
 ### Fixed
 
 - The desktop Connect sheet's footer buttons centre their labels. An armed

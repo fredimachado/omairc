@@ -255,6 +255,8 @@ impl ConnectState {
             ConnectField::Username => &self.draft.username,
             ConnectField::RealName => &self.draft.realname,
             ConnectField::Autojoin => &self.draft.autojoin,
+            ConnectField::Account => &self.draft.account,
+            ConnectField::BouncerNetwork => &self.draft.bouncer_network,
             ConnectField::ServerPassword => self.draft.password.expose(),
             ConnectField::NickServPassword => self.draft.nickserv_password.expose(),
         }
@@ -271,6 +273,8 @@ impl ConnectState {
             ConnectField::Username => self.draft.username = value,
             ConnectField::RealName => self.draft.realname = value,
             ConnectField::Autojoin => self.draft.autojoin = value,
+            ConnectField::Account => self.draft.account = value,
+            ConnectField::BouncerNetwork => self.draft.bouncer_network = value,
             ConnectField::ServerPassword => {
                 // Emptying a held secret is refused: forget is the only clearing path
                 // (`IrcConnection::setPassword`). Same value is a no-op so empty→empty
@@ -714,7 +718,12 @@ impl ConnectState {
                     .map(Stop::Field),
                 );
                 stops.push(Stop::ConnectOnStartup);
-                for field in [ConnectField::ServerPassword, ConnectField::NickServPassword] {
+                for field in [
+                    ConnectField::Account,
+                    ConnectField::BouncerNetwork,
+                    ConnectField::ServerPassword,
+                    ConnectField::NickServPassword,
+                ] {
                     if field.help().is_some() {
                         stops.push(Stop::FieldHelp(field));
                     }
