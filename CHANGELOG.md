@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatically on startup` no longer disconnects and reconnects it, in both
   clients. The session uses none of them; the new name shows at once. Changes
   to the server, the identity, the autojoin list or a password still reconnect.
+- On a desktop whose keychain answers asynchronously (the Secret Service on
+  Linux), the first Connect of a network with no saved password saved it,
+  then refused with "The saved password could not be read from secure
+  storage." and connected only on a second press. The same happened after
+  changing a saved network's host or username. It now waits for the keychain
+  and connects on the first press.
+- Clicking anywhere on a network's header in the desktop sidebar opens that
+  network's Status, as the highlight under the pointer suggests. Only the icon
+  and the name did before. The chevron still only folds the network, and `edit`
+  still only opens Connect.
 
 ## [1.12.0] - 2026-11-26
 
