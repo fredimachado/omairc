@@ -146,7 +146,8 @@ func (m *Model) connectVisible() bool {
 
 // openConnect reopens the sheet for the focused network. A walked-to network
 // header (Alt+Left / Alt+Right) wins over the controller's focused network, so
-// the sheet opens on the row the user is standing on; it mirrors
+// the sheet opens on the row the user is standing on. A network behind a bouncer
+// opens the bouncer's settings. It mirrors
 // `client/src/ui/shell`'s openConnectSheet.
 func (m *Model) openConnect() {
 	if m.conn == nil {
@@ -157,7 +158,7 @@ func (m *Model) openConnect() {
 		networkID = m.ctrl.FocusedNetworkID()
 	}
 	if networkID != "" {
-		m.conn.Select(networkID)
+		m.conn.Select(m.ctrl.ProfileNetwork(networkID))
 	}
 	m.connectOpen = true
 	m.sheet.tab = connectTabConnection

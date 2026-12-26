@@ -201,8 +201,9 @@ func (m *Model) sidebarVisibleSlots(width, height int) []sidebarSlot {
 			line:      m.networkHeader(name, networkID, width),
 		})
 		// A refused nick or registration ERROR is that network's status line
-		// the same slot as `NetworkSection`'s liveStatus.
-		if reason := m.ctrl.LastErrorFor(networkID); reason != "" {
+		// the same slot as `NetworkSection`'s liveStatus. So is the reason a
+		// network behind a bouncer is not up.
+		if reason := m.ctrl.NetworkProblem(networkID); reason != "" {
 			roster = append(roster, sidebarSlot{
 				kind: sidebarSlotStatus,
 				line: ellipsizeLine(m.styles.MutedLine.Render(reason), width),

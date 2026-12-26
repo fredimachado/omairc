@@ -688,6 +688,12 @@ pub fn allows_transcript(text: &str, channel_types: &str) -> bool {
     redact_message("PRIVMSG", &["NickServ", text], channel_types).is_none()
 }
 
+/// Whether a sentence from the server may be shown as it is: both checks must clear it.
+/// Mirrors `AllowsSentence` in `tui/internal/irc/secretpolicy.go`.
+pub fn allows_sentence(text: &str, channel_types: &str) -> bool {
+    allows_transcript(text, channel_types) && redact_preview_line(text, channel_types).is_none()
+}
+
 /// Whether an unsent composer draft may be written to disk. It fails closed: true only
 /// when the policy positively clears the text.
 /// A draft that starts with `/` is a command this layer cannot classify, so it is

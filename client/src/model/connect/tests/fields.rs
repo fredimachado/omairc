@@ -58,7 +58,7 @@ fn field_labels_help_and_badges() {
     );
     assert_eq!(
         ConnectField::BouncerNetwork.help(),
-        Some("For a bouncer login. SASL logs in as account/network to pick that network.")
+        Some("For a bouncer login. SASL logs in as account/network to pick that network. Empty shows every network the bouncer lists.")
     );
     assert_eq!(
         ConnectField::ServerPassword.help(),

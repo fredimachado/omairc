@@ -133,6 +133,10 @@ pub(crate) struct Core {
     pub(crate) published_caps: IrcCapabilitySet,
     /// What this connection was told about the login's networks.
     pub(crate) bouncer_networks: BouncerNetworks,
+    /// Whether this connection got a full listing. Until then the table can be partial.
+    pub(crate) bouncer_listed: bool,
+    /// Whether this connection sent `BOUNCER BIND`.
+    pub(crate) bouncer_bound: bool,
 
     pub(crate) typing: TypingPublisher,
     pub(crate) framer: IrcFramer,
@@ -522,6 +526,8 @@ impl Core {
             metadata: MetadataCapability::default(),
             published_caps: IrcCapabilitySet::default(),
             bouncer_networks: BouncerNetworks::default(),
+            bouncer_listed: false,
+            bouncer_bound: false,
             typing: TypingPublisher::default(),
             framer: IrcFramer::new(),
             batches: BatchLedger::default(),
@@ -743,7 +749,8 @@ impl Core {
         // high-water and stays until a separate reconnect ledger reset.
         self.read_markers.slots.clear();
         self.metadata = MetadataCapability::default();
-        self.bouncer_networks = BouncerNetworks::default();
+        self.forget_bouncer_networks();
+        self.bouncer_bound = false;
         self.typing.reset();
         self.publish_capabilities();
     }

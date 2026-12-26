@@ -147,7 +147,7 @@ impl ConnectField {
         match self {
             ConnectField::Account => Some("SASL login name. Empty uses the nick."),
             ConnectField::BouncerNetwork => Some(
-                "For a bouncer login. SASL logs in as account/network to pick that network.",
+                "For a bouncer login. SASL logs in as account/network to pick that network. Empty shows every network the bouncer lists.",
             ),
             ConnectField::ServerPassword => Some(
                 "Used as the SASL secret when no NickServ password is set; otherwise sent as PASS while connecting.",

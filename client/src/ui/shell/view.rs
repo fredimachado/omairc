@@ -70,10 +70,11 @@ pub(crate) fn build_network_headers(
                 .nick_facts(&id)
                 .get(&nick)
                 .and_then(|facts| facts.avatar.clone());
+            let owner = controller.profile_network(&id);
             let icon_color = connect
                 .saved()
                 .iter()
-                .find(|profile| profile.network_id == id)
+                .find(|profile| profile.network_id == owner)
                 .and_then(|profile| profile.icon_color);
             NetworkHeader {
                 name: controller.network_name(&id),
@@ -154,8 +155,9 @@ impl Shell {
     pub fn populated_networks(&self) -> Vec<String> {
         let mut ids: Vec<String> = Vec::new();
         for row in self.controller.conversations() {
-            if !ids.contains(&row.key.network_id) {
-                ids.push(row.key.network_id);
+            let owner = self.controller.profile_network(&row.key.network_id);
+            if !ids.contains(&owner) {
+                ids.push(owner);
             }
         }
         ids

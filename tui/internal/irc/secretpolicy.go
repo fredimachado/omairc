@@ -733,6 +733,17 @@ func AllowsTranscript(text, channelTypes string) bool {
 	return !ok
 }
 
+// AllowsSentence reports whether a sentence from the server may be shown as it
+// is: both checks must clear it. Mirrors allows_sentence in
+// client/src/irc/secretpolicy.rs.
+func AllowsSentence(text, channelTypes string) bool {
+	if !AllowsTranscript(text, channelTypes) {
+		return false
+	}
+	_, replaced := RedactPreviewLine(text, channelTypes)
+	return !replaced
+}
+
 // DraftMayBePersisted reports whether an unsent composer draft may be written
 // to disk. It fails closed: true only when the policy positively clears the
 // text. A draft that starts with "/" is a command this layer cannot classify,

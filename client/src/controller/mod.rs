@@ -16,7 +16,8 @@
 //! `monitorcoordinator` (MONITOR), `autoawayruntime` (idle and grace timers)
 //! `composertyping` (the typing hint), `channellist` (`/list` through the wire),
 //! `listmode` (ban/quiet wrappers, `/kickban`, and `/bans`/`/quiets` inquiries), and
-//! `replyrouter` (WHOIS, CTCP, and the user's own `/status` and `/avatar` replies). The
+//! `replyrouter` (WHOIS, CTCP, and the user's own `/status` and `/avatar` replies).
+//! `bouncernetworks` gives each network behind a bouncer login its own connection. The
 //! `history` (history batches and self-JOIN), `notify` (mention and monitor arrivals)
 //! and `playback` (bouncer catch-up, Gap 5). The `scrollplace` module records where a
 //! transcript was left, and `drafts` keeps unsent composer text across a restart. Timers
@@ -26,6 +27,7 @@
 
 pub mod autoawayruntime;
 pub mod avatars;
+pub mod bouncernetworks;
 pub mod channellist;
 pub mod cli;
 pub mod commanddispatcher;
@@ -54,6 +56,7 @@ pub mod selection;
 pub mod send;
 pub mod sessionconnect;
 pub mod sessioncontrol;
+pub mod sessionsettings;
 pub mod snapshots;
 pub mod stores;
 pub mod transports;

@@ -42,9 +42,10 @@ pub(crate) fn erase_autojoin_key(
 }
 
 impl Core {
-    /// Records a self JOIN or a self PART/KICK (`recordAutojoinLocked`).
+    /// Records a self JOIN or a self PART/KICK (`recordAutojoinLocked`). A connection bound to
+    /// a bouncer network records none: the bouncer keeps the channels and joins them for us.
     pub(crate) fn record_autojoin(&mut self, channel: &str, joined: bool) {
-        if channel.is_empty() {
+        if channel.is_empty() || !self.config.bouncer_net_id.is_empty() {
             return;
         }
         let mapping = self.features.case_mapping();

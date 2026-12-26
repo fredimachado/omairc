@@ -77,6 +77,10 @@ func (h ctrlHost) UnawayAfterChat(s *session.Session) { h.c.unawayAfterChat(s) }
 
 func (h ctrlHost) NoteManualAway(networkID string) { h.c.autoaway.NoteManualAway(networkID) }
 
+func (h ctrlHost) Disconnect(networkID, reason string) bool {
+	return h.c.disconnectWithReason(networkID, reason)
+}
+
 func (h ctrlHost) NoteAwayCleared(networkID string) { h.c.autoaway.NoteAwayCleared(networkID) }
 
 func (h ctrlHost) ClearTypingTarget() { h.c.typingTarget = "" }

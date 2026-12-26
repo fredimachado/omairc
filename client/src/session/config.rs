@@ -28,6 +28,9 @@ pub struct SessionConfig {
     pub nickserv_password: Secret,
     /// The SASL account, or empty to use the nick.
     pub sasl_account: String,
+    /// The bouncer network this connection binds to with `BOUNCER BIND`, or empty for none.
+    /// The binding lasts for the connection's lifetime, so a set id never registers without it.
+    pub bouncer_net_id: String,
 
     /// Channels joined after registration, in profile order.
     pub autojoin_channels: Vec<String>,

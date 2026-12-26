@@ -118,11 +118,18 @@ pub fn status_title(network_name: &str) -> String {
 /// The line under a network's name, in the sidebar's network row and under the Status
 /// title (Qt's `liveStatus` and `statusSubtitle`). It is the network's last error while one
 /// is set, else its connection word (`Connecting`, `Connected`, `Reconnecting`
-/// `Disconnecting` or `Offline`), as the controller reads them.
+/// `Disconnecting` or `Offline`), as the controller reads them. A network behind a bouncer
+/// that we reached but the bouncer has not says why instead of `Connected`.
 pub fn connection_line(controller: &Controller, network_id: &str) -> String {
     match controller.last_error_for(network_id) {
         Some(error) if !error.is_empty() => error.to_owned(),
-        _ => controller.connection_status_for(network_id).to_owned(),
+        _ => {
+            let word = controller.connection_status_for(network_id);
+            match controller.bouncer_problem(network_id) {
+                Some(problem) if word == CONNECTED => problem,
+                _ => word.to_owned(),
+            }
+        }
     }
 }
 

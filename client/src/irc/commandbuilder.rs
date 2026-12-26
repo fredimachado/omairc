@@ -174,6 +174,14 @@ pub fn nick(nickname: &str, features: &IrcServerFeatures) -> Result<String, IrcE
     line(&format!("NICK {nickname}"), features)
 }
 
+/// Builds `BOUNCER BIND <netid>`, which ties an unregistered connection to one network.
+pub fn bouncer_bind(net_id: &str, features: &IrcServerFeatures) -> Result<String, IrcError> {
+    if !is_single_field(net_id) {
+        return Err(IrcError::InvalidField);
+    }
+    line(&format!("BOUNCER BIND {net_id}"), features)
+}
+
 /// Builds the USER line with the fixed `<user> 8 *:<realname>` shape.
 pub fn user(
     username: &str,
