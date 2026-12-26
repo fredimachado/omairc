@@ -26,6 +26,8 @@ pub enum IrcCapability {
     SetName,
     UserhostInNames,
     Multiline,
+    BouncerNetworks,
+    BouncerNetworksNotify,
 }
 
 impl IrcCapability {
@@ -101,6 +103,8 @@ mod tests {
         assert_eq!(IrcCapability::SetName.bit(), 1 << 18);
         assert_eq!(IrcCapability::UserhostInNames.bit(), 1 << 19);
         assert_eq!(IrcCapability::Multiline.bit(), 1 << 20);
+        assert_eq!(IrcCapability::BouncerNetworks.bit(), 1 << 21);
+        assert_eq!(IrcCapability::BouncerNetworksNotify.bit(), 1 << 22);
     }
 
     #[test]

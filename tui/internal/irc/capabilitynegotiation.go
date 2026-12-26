@@ -287,6 +287,8 @@ var wantedTable = []wantedCapability{
 	{CapabilityInviteNotify, "invite-notify", 0, false, false, false, acceptsAnyValue},
 	{CapabilitySetName, "setname", 0, false, false, false, acceptsAnyValue},
 	{CapabilityUserhostInNames, "userhost-in-names", 0, false, false, false, acceptsAnyValue},
+	{CapabilityBouncerNetworks, "soju.im/bouncer-networks", 0, false, false, true, acceptsAnyValue},
+	{CapabilityBouncerNetworksNotify, "soju.im/bouncer-networks-notify", CapabilityBouncerNetworks, true, false, true, acceptsAnyValue},
 }
 
 func wantedFor(name string) *wantedCapability {

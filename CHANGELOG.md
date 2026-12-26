@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above the passwords. SASL logs in as `account/network` (or the nick when
   Account is empty), so a soju or ZNC login can pick its upstream network
   without editing the settings file.
+- Both clients now understand soju's `soju.im/bouncer-networks` messages. The
+  networks are not listed anywhere yet. When the network you are connected
+  through comes up or goes down, Status says `Bouncer connected to <network>`
+  or `Bouncer disconnected from <network>`, in place of the `BouncerServ`
+  notice, which soju no longer sends to such a client. A failure still arrives
+  as a `BouncerServ` notice with its reason.
 
 ### Fixed
 

@@ -541,3 +541,19 @@ func TestDraftIconRemovalClearsAdvertisedURL(t *testing.T) {
 		t.Fatalf("icon url = %q, want the advertised url kept", features.IconURL())
 	}
 }
+
+func TestBouncerNetIDNamesTheBoundNetwork(t *testing.T) {
+	features := NewServerFeatures()
+	for _, step := range []struct{ token, want string }{
+		{"NETWORK=soju", ""},
+		{"BOUNCER_NETID=42", "42"},
+		{"BOUNCER_NETID", ""},
+		{"BOUNCER_NETID=42", "42"},
+		{"-BOUNCER_NETID", ""},
+	} {
+		features.ApplyToken(step.token)
+		if got := features.BouncerNetID(); got != step.want {
+			t.Fatalf("after %s: netid = %q, want %q", step.token, got, step.want)
+		}
+	}
+}

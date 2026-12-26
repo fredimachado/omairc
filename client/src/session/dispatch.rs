@@ -113,6 +113,12 @@ impl Core {
             return;
         }
 
+        if command == "BOUNCER" {
+            self.handle_bouncer(&message);
+            self.finish_request_label(&message.tag_text("label").unwrap_or_default());
+            return;
+        }
+
         if command == "PING" {
             let Some(token) = message.params.last() else {
                 let network_id = self.network_id();
