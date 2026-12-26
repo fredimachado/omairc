@@ -186,6 +186,9 @@ impl Core {
             if !self.caps.enabled().contains(IrcCapability::MemberMetadata) {
                 self.metadata = super::metadata::MetadataCapability::default();
             }
+            if !self.caps.enabled().contains(IrcCapability::BouncerNetworks) {
+                self.bouncer_networks = Default::default();
+            }
             if !self.replay_enabled(super::events::HistoryKind::Chat) {
                 self.abandon_history_requests();
             }

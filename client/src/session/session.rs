@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use crate::irc::bouncer::BouncerNetworks;
 use crate::irc::capability::IrcCapabilitySet;
 use crate::irc::capabilitynegotiation::IrcCapabilityNegotiation;
 use crate::irc::casemapping::IrcCaseMapping;
@@ -130,6 +131,8 @@ pub(crate) struct Core {
     pub(crate) read_marker_token: Option<&'static str>,
     pub(crate) metadata: MetadataCapability,
     pub(crate) published_caps: IrcCapabilitySet,
+    /// What this connection was told about the login's networks.
+    pub(crate) bouncer_networks: BouncerNetworks,
 
     pub(crate) typing: TypingPublisher,
     pub(crate) framer: IrcFramer,
@@ -376,6 +379,12 @@ impl Session {
         self.shared.core.borrow().metadata.clone()
     }
 
+    /// The networks the bouncer behind this login listed. Empty when the server is not a
+    /// bouncer that offers `soju.im/bouncer-networks`.
+    pub fn bouncer_networks(&self) -> BouncerNetworks {
+        self.shared.core.borrow().bouncer_networks.clone()
+    }
+
     /// Whether a CHATHISTORY request is outstanding on any target.
     #[cfg(test)]
     pub fn history_pending(&self) -> bool {
@@ -512,6 +521,7 @@ impl Core {
             read_marker_token: None,
             metadata: MetadataCapability::default(),
             published_caps: IrcCapabilitySet::default(),
+            bouncer_networks: BouncerNetworks::default(),
             typing: TypingPublisher::default(),
             framer: IrcFramer::new(),
             batches: BatchLedger::default(),
@@ -733,6 +743,7 @@ impl Core {
         // high-water and stays until a separate reconnect ledger reset.
         self.read_markers.slots.clear();
         self.metadata = MetadataCapability::default();
+        self.bouncer_networks = BouncerNetworks::default();
         self.typing.reset();
         self.publish_capabilities();
     }

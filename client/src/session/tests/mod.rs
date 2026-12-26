@@ -1,6 +1,7 @@
 mod auth;
 mod autojoin;
 mod batch;
+mod bouncer;
 mod core;
 mod fixture;
 mod history;

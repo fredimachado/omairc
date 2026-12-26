@@ -599,6 +599,24 @@ func TestUserhostInNamesIsRequestedWithoutDependencies(t *testing.T) {
 	}
 }
 
+func TestBouncerNetworksAndNotifyKeepTheirOwnLines(t *testing.T) {
+	negotiation := NewCapabilityNegotiation(false)
+	negotiation.Advertise(tokens("soju.im/bouncer-networks-notify soju.im/bouncer-networks setname"))
+	assertCapLines(t, negotiation.TakeRequest().Lines,
+		"soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "setname")
+	negotiation.Reject(tokens("soju.im/bouncer-networks-notify"))
+	granted := negotiation.Acknowledge(tokens("soju.im/bouncer-networks"))
+	if !granted.Contains(CapabilityBouncerNetworks) || granted.Contains(CapabilityBouncerNetworksNotify) {
+		t.Fatalf("granted = %v", granted)
+	}
+
+	notifyOnly := NewCapabilityNegotiation(false)
+	notifyOnly.Advertise(tokens("soju.im/bouncer-networks-notify"))
+	if lines := notifyOnly.TakeRequest().Lines; len(lines) != 0 {
+		t.Fatalf("notify alone requested %q", lines)
+	}
+}
+
 func TestSetnameIsRequestedWithoutDependencies(t *testing.T) {
 	negotiation := NewCapabilityNegotiation(false)
 	negotiation.Advertise(tokens("setname"))

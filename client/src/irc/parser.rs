@@ -144,7 +144,8 @@ fn skip_spaces(line: &[u8], mut position: usize) -> usize {
     position
 }
 
-fn unescape_tag_value(value: &[u8]) -> Vec<u8> {
+/// Decodes the message-tag escapes. `BOUNCER` attributes use the same encoding.
+pub(super) fn unescape_tag_value(value: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(value.len());
     let mut index = 0;
     while index < value.len() {

@@ -236,6 +236,9 @@ type openBatch struct {
 	hasHistoryRequest  bool
 	// multiline holds the lines of a draft/multiline batch until it closes.
 	multiline *multilineBuffer
+	// bouncer is the full listing a soju.im/bouncer-networks batch builds, held
+	// until it closes.
+	bouncer *irc.BouncerNetworks
 }
 
 // pushCollected adds one line to the replay this root collects. Playback and
@@ -282,6 +285,8 @@ type Session struct {
 	capabilities          *irc.CapabilityNegotiation
 	metadataCapability    irc.MetadataCapability
 	publishedCapabilities irc.CapabilitySet
+	// bouncerNetworks is what this connection was told about the login's networks.
+	bouncerNetworks irc.BouncerNetworks
 
 	typing typingPublisher
 
@@ -1357,6 +1362,12 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 		return
 	}
 
+	if message.Command == "BOUNCER" {
+		s.handleBouncerLocked(message)
+		s.finishRequestLabelLocked(tagValue(message, "label"))
+		return
+	}
+
 	if message.Command == "PING" {
 		if len(message.Params) == 0 {
 			networkID := s.config.NetworkID
@@ -1913,6 +1924,9 @@ func (s *Session) handleCapLocked(message irc.Message) {
 		if !s.capabilities.Enabled().Contains(irc.CapabilityMemberMetadata) {
 			s.metadataCapability = irc.MetadataCapability{}
 		}
+		if !s.bouncerEnabledLocked() {
+			s.bouncerNetworks = irc.BouncerNetworks{}
+		}
 		if !s.replayEnabledLocked(irc.HistoryChat) {
 			s.abandonHistoryRequestsLocked()
 		}
@@ -2118,6 +2132,9 @@ func (s *Session) handleBatchLocked(message irc.Message) {
 		if strings.EqualFold(batchType, irc.MultilineType) {
 			s.openMultilineLocked(frame, message)
 		}
+		if s.isBouncerListingLocked(batchType) {
+			frame.bouncer = &irc.BouncerNetworks{}
+		}
 		if frame.replayRoot == reference {
 			frame.hasKind = hasKind
 			if hasKind {
@@ -2167,6 +2184,10 @@ func (s *Session) closeBatchLocked(reference string) {
 	}
 	if frame.multiline != nil {
 		s.finishMultilineLocked(frame.replayRoot, frame.multiline)
+		return
+	}
+	if frame.bouncer != nil {
+		s.bouncerNetworks = *frame.bouncer
 		return
 	}
 	if frame.replayRoot == reference && frame.hasKind && frame.kind == irc.HistoryTargets {
@@ -2237,6 +2258,10 @@ func (s *Session) captureInBatchLocked(message irc.Message) bool {
 	found, ok := s.openBatches[batch]
 	if !ok {
 		return false
+	}
+	if found.bouncer != nil && message.Command == "BOUNCER" {
+		found.bouncer.Apply(message)
+		return true
 	}
 	if found.replayRoot == "" {
 		return false
@@ -3084,6 +3109,7 @@ func (s *Session) resetForConnectionLocked() {
 	// high-water and stays until a separate reconnect ledger reset.
 	s.readMarkerSlots = nil
 	s.metadataCapability = irc.MetadataCapability{}
+	s.bouncerNetworks = irc.BouncerNetworks{}
 	s.typing.reset()
 	s.publishCapabilitiesLocked()
 }

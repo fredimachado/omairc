@@ -24,6 +24,10 @@ const (
 	secretShapeTailAfterParameters secretShape = iota
 	secretShapeKeyedModeTail
 	secretShapeServiceRequestBody
+	// secretShapeAttributeTail masks the first name=value parameter and
+	// everything after it. The attributes of a BOUNCER line can hold a
+	// network's pass.
+	secretShapeAttributeTail
 )
 
 type secretRule struct {
@@ -44,6 +48,7 @@ var secretMap = []secretRule{
 	{"324", secretShapeKeyedModeTail, 3},
 	{"PRIVMSG", secretShapeServiceRequestBody, 1},
 	{"NOTICE", secretShapeServiceRequestBody, 1},
+	{"BOUNCER", secretShapeAttributeTail, 0},
 }
 
 // servicePasswordCommands mirrors kServicePasswordCommands.
@@ -83,7 +88,7 @@ func secretMapIsWellFormed() bool {
 			if row.visibleParameters < 2 {
 				return false
 			}
-		case secretShapeTailAfterParameters:
+		case secretShapeTailAfterParameters, secretShapeAttributeTail:
 		}
 		for earlier := 0; earlier < index; earlier++ {
 			if secretMap[earlier].verb == row.verb {
@@ -490,7 +495,47 @@ func maskServiceRequestBody(command secretWireCommand, channelTypes string) (sec
 	return masked, true
 }
 
+// attributeValueIndex is the first parameter that holds a name=value pair, or -1.
+func attributeValueIndex(parameters []string) int {
+	for index, parameter := range parameters {
+		if strings.Contains(parameter, "=") {
+			return index
+		}
+	}
+	return -1
+}
+
+func maskAttributeTail(command secretWireCommand) (secretWireCommand, bool) {
+	first := attributeValueIndex(command.parameters)
+	if first < 0 {
+		return secretWireCommand{}, false
+	}
+	return maskTailAfterParameters(command, first)
+}
+
+// maskBouncerFailure drops the description of a FAIL BOUNCER line that names a
+// password or an attribute value, because it could repeat the refused value.
+// This is not a secretMap row: a row would also mask every sentence that starts
+// with "Failed".
+func maskBouncerFailure(command secretWireCommand) (secretWireCommand, bool) {
+	if len(command.parameters) < 2 || !strings.EqualFold(command.parameters[0], "BOUNCER") {
+		return secretWireCommand{}, false
+	}
+	if value := attributeValueIndex(command.parameters); value >= 0 {
+		return maskTailAfterParameters(command, value)
+	}
+	for _, parameter := range command.parameters[1:] {
+		if strings.Contains(strings.ToLower(parameter), "pass") {
+			return maskTailAfterParameters(command, len(command.parameters)-1)
+		}
+	}
+	return secretWireCommand{}, false
+}
+
 func secretMask(command secretWireCommand, channelTypes string) (secretWireCommand, bool) {
+	if command.verb == "FAIL" {
+		return maskBouncerFailure(command)
+	}
 	rule := secretRuleFor(command.verb)
 	if rule == nil {
 		return secretWireCommand{}, false
@@ -502,6 +547,8 @@ func secretMask(command secretWireCommand, channelTypes string) (secretWireComma
 		return maskKeyedModeTail(command, rule.visibleParameters)
 	case secretShapeServiceRequestBody:
 		return maskServiceRequestBody(command, channelTypes)
+	case secretShapeAttributeTail:
+		return maskAttributeTail(command)
 	}
 	return secretWireCommand{}, false
 }
@@ -540,6 +587,10 @@ func conservativePreviewMask(line string) (string, bool) {
 			best = row
 			bestLength = len(verb)
 		}
+	}
+	// "Bouncer is restarting" is a sentence. Only an attribute can hold a secret.
+	if best != nil && best.shape == secretShapeAttributeTail && !strings.Contains(line, "=") {
+		return "", false
 	}
 	if best == nil || len(alnum) <= bestLength {
 		return "", false
@@ -616,21 +667,25 @@ func redactPreviewLine(line, channelTypes string) (string, bool) {
 
 func redactMessage(message Message, channelTypes string) (MaskedCommand, bool) {
 	verb := strings.ToUpper(WireText([]byte(message.Command)))
-	rule := secretRuleFor(verb)
-	if rule == nil {
-		return MaskedCommand{}, false
-	}
-	if rule.shape == secretShapeServiceRequestBody {
-		if len(message.Params) < 2 {
+	// FAIL has no row: only a FAIL BOUNCER is ever masked, and secretMask
+	// decides which.
+	if verb != "FAIL" {
+		rule := secretRuleFor(verb)
+		if rule == nil {
 			return MaskedCommand{}, false
 		}
-		if !hasPrivateRecipient(WireText([]byte(message.Params[0])), channelTypes) {
+		if rule.shape == secretShapeServiceRequestBody {
+			if len(message.Params) < 2 {
+				return MaskedCommand{}, false
+			}
+			if !hasPrivateRecipient(WireText([]byte(message.Params[0])), channelTypes) {
+				return MaskedCommand{}, false
+			}
+		} else if verb == "JOIN" {
+			return MaskedCommand{}, false
+		} else if len(message.Params) <= rule.visibleParameters {
 			return MaskedCommand{}, false
 		}
-	} else if verb == "JOIN" {
-		return MaskedCommand{}, false
-	} else if len(message.Params) <= rule.visibleParameters {
-		return MaskedCommand{}, false
 	}
 	masked, ok := secretMask(secretViewOf(message), channelTypes)
 	if !ok {

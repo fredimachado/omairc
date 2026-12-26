@@ -6,6 +6,7 @@
 pub mod avatarstore;
 pub mod avatarurl;
 pub mod autoaway;
+pub mod bouncer;
 pub mod capability;
 pub mod capabilitynegotiation;
 pub mod casemapping;

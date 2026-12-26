@@ -127,6 +127,10 @@ const WANTED: &[Wanted] = &[
     Wanted::new(IrcCapability::InviteNotify, "invite-notify"),
     Wanted::new(IrcCapability::SetName, "setname"),
     Wanted::new(IrcCapability::UserhostInNames, "userhost-in-names"),
+    Wanted::new(IrcCapability::BouncerNetworks, "soju.im/bouncer-networks").own_line(),
+    Wanted::new(IrcCapability::BouncerNetworksNotify, "soju.im/bouncer-networks-notify")
+        .depends_on(IrcCapability::BouncerNetworks)
+        .own_line(),
 ];
 
 /// Tracks one CAP exchange (`IrcCapabilityNegotiation`). Build one with `new`
@@ -949,6 +953,29 @@ mod tests {
         let granted = negotiation.acknowledge(&tokens("userhost-in-names"));
         assert!(granted.contains(IrcCapability::UserhostInNames));
         assert!(negotiation.settled());
+    }
+
+    #[test]
+    fn bouncer_networks_and_notify_keep_their_own_lines() {
+        let mut negotiation = IrcCapabilityNegotiation::new(false);
+        negotiation.advertise(&tokens(
+            "soju.im/bouncer-networks-notify soju.im/bouncer-networks setname",
+        ));
+        assert_cap_lines(
+            &negotiation.take_request().lines,
+            &[
+                "soju.im/bouncer-networks",
+                "soju.im/bouncer-networks-notify",
+                "setname",
+            ],
+        );
+        negotiation.reject(&tokens("soju.im/bouncer-networks-notify"));
+        let granted = negotiation.acknowledge(&tokens("soju.im/bouncer-networks"));
+        assert_eq!(granted, set_of(&[IrcCapability::BouncerNetworks]));
+
+        let mut notify_only = IrcCapabilityNegotiation::new(false);
+        notify_only.advertise(&tokens("soju.im/bouncer-networks-notify"));
+        assert_cap_lines(&notify_only.take_request().lines, &[]);
     }
 
     #[test]
