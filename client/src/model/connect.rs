@@ -108,8 +108,8 @@ impl ConnectTab {
     }
 }
 
-/// A text field on the Connection tab. Each has a label, and two of them have a
-/// help mark and a badge, copied from the Qt sheet.
+/// A text field on the Connection tab. Each has a label. The login fields have a help
+/// mark, and the server password has a badge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConnectField {
     Name,
@@ -119,6 +119,8 @@ pub enum ConnectField {
     Username,
     RealName,
     Autojoin,
+    Account,
+    BouncerNetwork,
     ServerPassword,
     NickServPassword,
 }
@@ -133,6 +135,8 @@ impl ConnectField {
             ConnectField::Username => "Username",
             ConnectField::RealName => "Real name",
             ConnectField::Autojoin => "Autojoin",
+            ConnectField::Account => "Account",
+            ConnectField::BouncerNetwork => "Bouncer network",
             ConnectField::ServerPassword => "Server password",
             ConnectField::NickServPassword => "NickServ password",
         }
@@ -141,6 +145,10 @@ impl ConnectField {
     /// The help mark's text, or `None` when the field has no mark.
     pub fn help(self) -> Option<&'static str> {
         match self {
+            ConnectField::Account => Some("SASL login name. Empty uses the nick."),
+            ConnectField::BouncerNetwork => Some(
+                "For a bouncer login. SASL logs in as account/network to pick that network.",
+            ),
             ConnectField::ServerPassword => Some(
                 "Used as the SASL secret when no NickServ password is set; otherwise sent as PASS while connecting.",
             ),
@@ -291,6 +299,10 @@ pub struct Profile {
     /// Channels separated by spaces or commas. A channel name without its
     /// prefix gets `#`.
     pub autojoin: String,
+    /// The SASL account. Empty logs in as the nick.
+    pub account: String,
+    /// The bouncer's upstream network, sent as the `account/network` SASL suffix.
+    pub bouncer_network: String,
     pub connect_on_startup: bool,
     /// Index into the nick palette, as `Network::icon_color`.
     pub icon_color: Option<u8>,
@@ -315,6 +327,8 @@ impl Profile {
             username: String::new(),
             realname: String::new(),
             autojoin: String::new(),
+            account: String::new(),
+            bouncer_network: String::new(),
             connect_on_startup: false,
             icon_color: None,
             chantypes: DEFAULT_CHANTYPES.to_string(),
@@ -337,6 +351,8 @@ impl Profile {
             username: seed.nick.clone(),
             realname: seed.nick.clone(),
             autojoin: seed.channels.join(" "),
+            account: String::new(),
+            bouncer_network: String::new(),
             connect_on_startup: false,
             icon_color: seed.icon_color,
             chantypes: seed.chantypes.clone(),
@@ -373,6 +389,8 @@ impl Profile {
             username: self.username.trim().to_string(),
             realname: self.realname.trim().to_string(),
             autojoin: self.channels().join(" "),
+            account: self.account.trim().to_string(),
+            bouncer_network: self.bouncer_network.trim().to_string(),
             connect_on_startup: self.connect_on_startup,
             icon_color: self.icon_color,
             chantypes: self.chantypes.clone(),
@@ -387,9 +405,9 @@ impl Profile {
             .problem()
     }
 
-    /// The profile as the file keeps it. The fields the sheet does not edit (account
-    /// bouncer network, avatar, and the keys of channels that stay) come from `existing`, so
-    /// saving a network keeps what the Qt client or the TUI wrote there.
+    /// The profile as the file keeps it. The fields the sheet does not edit (the
+    /// avatar, and the keys of channels that stay) come from `existing`, so saving a network
+    /// keeps what the TUI wrote there.
     pub fn to_stored(
         &self,
         existing: Option<&StoredProfile>,
@@ -411,12 +429,8 @@ impl Profile {
             nick: self.nick.trim().to_owned(),
             username: self.username.trim().to_owned(),
             realname: self.realname.trim().to_owned(),
-            account: existing
-                .map(|stored| stored.account.clone())
-                .unwrap_or_default(),
-            bouncer_network: existing
-                .map(|stored| stored.bouncer_network.clone())
-                .unwrap_or_default(),
+            account: self.account.trim().to_owned(),
+            bouncer_network: self.bouncer_network.trim().to_owned(),
             autojoin_channels,
             autojoin_keys,
             icon_color: self.icon_color.filter(|color| *color < ICON_COLOR_COUNT),
@@ -439,6 +453,8 @@ impl Profile {
             username: stored.username.clone(),
             realname: stored.realname.clone(),
             autojoin: stored.autojoin_channels.join(" "),
+            account: stored.account.clone(),
+            bouncer_network: stored.bouncer_network.clone(),
             connect_on_startup: stored.connect_on_startup,
             icon_color: stored.icon_color,
             chantypes: DEFAULT_CHANTYPES.to_string(),

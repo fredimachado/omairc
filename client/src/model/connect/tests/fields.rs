@@ -40,7 +40,7 @@ fn rail_labels_match_the_sidebar_names_of_the_demo() {
 }
 
 #[test]
-fn field_labels_help_and_badges_match_the_qt_sheet() {
+fn field_labels_help_and_badges() {
     assert_eq!(ConnectField::Name.label(), "Name");
     assert_eq!(ConnectField::Host.label(), "Host");
     assert_eq!(ConnectField::Port.label(), "Port");
@@ -48,8 +48,18 @@ fn field_labels_help_and_badges_match_the_qt_sheet() {
     assert_eq!(ConnectField::Username.label(), "Username");
     assert_eq!(ConnectField::RealName.label(), "Real name");
     assert_eq!(ConnectField::Autojoin.label(), "Autojoin");
+    assert_eq!(ConnectField::Account.label(), "Account");
+    assert_eq!(ConnectField::BouncerNetwork.label(), "Bouncer network");
     assert_eq!(ConnectField::ServerPassword.label(), "Server password");
     assert_eq!(ConnectField::NickServPassword.label(), "NickServ password");
+    assert_eq!(
+        ConnectField::Account.help(),
+        Some("SASL login name. Empty uses the nick.")
+    );
+    assert_eq!(
+        ConnectField::BouncerNetwork.help(),
+        Some("For a bouncer login. SASL logs in as account/network to pick that network.")
+    );
     assert_eq!(
         ConnectField::ServerPassword.help(),
         Some("Used as the SASL secret when no NickServ password is set; otherwise sent as PASS while connecting.")
@@ -63,6 +73,8 @@ fn field_labels_help_and_badges_match_the_qt_sheet() {
     assert!(ConnectField::ServerPassword.secret());
     assert!(ConnectField::NickServPassword.secret());
     assert!(!ConnectField::Host.secret());
+    assert!(!ConnectField::Account.secret());
+    assert!(!ConnectField::BouncerNetwork.secret());
     assert_eq!(ConnectField::Host.help(), None);
 }
 
@@ -224,6 +236,20 @@ fn a_blank_username_and_real_name_fall_back_to_the_nick() {
 }
 
 #[test]
+fn an_account_or_bouncer_network_with_a_space_or_slash_cannot_be_sent() {
+    let (_, mut state) = seeded();
+    for bad in ["two words", "acct/net"] {
+        state.set_text(ConnectField::Account, bad);
+        assert_eq!(state.problem(), Some(Problem::UnsendableAccount), "{bad}");
+        state.set_text(ConnectField::Account, "");
+        state.set_text(ConnectField::BouncerNetwork, bad);
+        assert_eq!(state.problem(), Some(Problem::UnsendableBouncerNetwork), "{bad}");
+        state.set_text(ConnectField::BouncerNetwork, "");
+        assert_eq!(state.problem(), None);
+    }
+}
+
+#[test]
 fn an_autojoin_channel_with_a_nul_cannot_be_sent() {
     let mut profile = Profile::blank("n");
     profile.host = "irc.example".into();
@@ -304,6 +330,8 @@ fn every_text_field_reads_back_what_was_typed() {
         (ConnectField::Username, "user"),
         (ConnectField::RealName, "real"),
         (ConnectField::Autojoin, "#x"),
+        (ConnectField::Account, "acct"),
+        (ConnectField::BouncerNetwork, "bnc"),
         (ConnectField::ServerPassword, "p"),
         (ConnectField::NickServPassword, "q"),
     ];

@@ -15,7 +15,7 @@ use crate::ui::input::SingleLineInput;
 pub const FIELD_CONTEXT: &str = "ConnectField";
 
 /// Every text field on the Connection tab, in Tab order.
-const FIELDS: [ConnectField; 9] = [
+const FIELDS: [ConnectField; 11] = [
     ConnectField::Name,
     ConnectField::Host,
     ConnectField::Port,
@@ -23,6 +23,8 @@ const FIELDS: [ConnectField; 9] = [
     ConnectField::Username,
     ConnectField::RealName,
     ConnectField::Autojoin,
+    ConnectField::Account,
+    ConnectField::BouncerNetwork,
     ConnectField::ServerPassword,
     ConnectField::NickServPassword,
 ];

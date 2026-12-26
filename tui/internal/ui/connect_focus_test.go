@@ -85,3 +85,38 @@ func TestConnectAddFocusesName(t *testing.T) {
 	m = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	requireFocusedField(t, m, fieldName)
 }
+
+// TestConnectAccountAndBouncerNetwork pins the bouncer login fields: they sit
+// between the startup toggle and the passwords, in the desktop's order, typing
+// reaches the draft that SASL logs in with, and a slash blocks Apply.
+func TestConnectAccountAndBouncerNetwork(t *testing.T) {
+	m := storedConnectSheet(t)
+	m.focusField(fieldConnectOnStartup)
+	m = press(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	requireFocusedField(t, m, fieldAccount)
+	m = press(t, m, tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	requireFocusedField(t, m, fieldBouncerNetwork)
+	m = press(t, m, tea.KeyPressMsg{Code: 'n', Text: "n"})
+	m = press(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	requireFocusedField(t, m, fieldServerPassword)
+
+	if account, network := m.conn.Account(), m.conn.BouncerNetwork(); account != "a" || network != "n" {
+		t.Fatalf("account = %q, bouncer network = %q, want a and n", account, network)
+	}
+	for field, want := range map[connectField]string{fieldAccount: "a", fieldBouncerNetwork: "n"} {
+		if got := m.fieldDisplayValue(connectStop{kind: stopField, index: int(field)}); got != want {
+			t.Fatalf("%s row shows %q, want %q", connectFieldLabels[field], got, want)
+		}
+	}
+	if problem := m.conn.Problem(); problem != "" {
+		t.Fatalf("Problem() = %q, want none", problem)
+	}
+
+	m = press(t, m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	requireFocusedField(t, m, fieldBouncerNetwork)
+	m = press(t, m, tea.KeyPressMsg{Code: '/', Text: "/"})
+	if got, want := m.conn.Problem(), "Bouncer network cannot contain a space or a slash"; got != want {
+		t.Fatalf("Problem() = %q, want %q", got, want)
+	}
+}

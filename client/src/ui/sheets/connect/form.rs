@@ -29,7 +29,7 @@ pub fn render_form(view: &ConnectView<'_>) -> impl IntoElement {
         .gap(scaled_px(style, 10.))
         .child(text_field(view, ConnectField::Name))
         .child(host_row(view))
-        .child(nick_row(view))
+        .child(field_pair(view, ConnectField::Nick, ConnectField::Username))
         .child(text_field(view, ConnectField::RealName))
         .child(text_field(view, ConnectField::Autojoin))
         .child(startup_row(view))
@@ -45,8 +45,13 @@ pub fn render_form(view: &ConnectView<'_>) -> impl IntoElement {
                         .w_full()
                         .bg(to_gpui(style.divider_color())),
                 )
-                .child(text_field(view, ConnectField::ServerPassword)),
+                .child(field_pair(
+                    view,
+                    ConnectField::Account,
+                    ConnectField::BouncerNetwork,
+                )),
         )
+        .child(text_field(view, ConnectField::ServerPassword))
         .child(text_field(view, ConnectField::NickServPassword))
         .child(notices(view));
 
@@ -78,12 +83,13 @@ pub fn form_row_of(stop: &Stop) -> Option<usize> {
             ConnectField::Nick | ConnectField::Username => Some(2),
             ConnectField::RealName => Some(3),
             ConnectField::Autojoin => Some(4),
-            ConnectField::ServerPassword => Some(6),
-            ConnectField::NickServPassword => Some(7),
+            ConnectField::Account | ConnectField::BouncerNetwork => Some(6),
+            ConnectField::ServerPassword => Some(7),
+            ConnectField::NickServPassword => Some(8),
         },
         Stop::Tls => Some(1),
         Stop::ConnectOnStartup => Some(5),
-        Stop::ForgetPassword | Stop::ForgetNickServ => Some(8),
+        Stop::ForgetPassword | Stop::ForgetNickServ => Some(9),
         _ => None,
     }
 }
@@ -112,25 +118,20 @@ fn host_row(view: &ConnectView<'_>) -> impl IntoElement {
         .child(tls_switch(view))
 }
 
-fn nick_row(view: &ConnectView<'_>) -> impl IntoElement {
-    let style = view.style;
+/// Two fields sharing one line at equal width.
+fn field_pair(
+    view: &ConnectView<'_>,
+    left: ConnectField,
+    right: ConnectField,
+) -> impl IntoElement {
+    let cell = |field| div().flex_1().min_w_0().child(text_field(view, field));
     div()
         .w_full()
         .flex()
         .flex_row()
-        .gap(scaled_px(style, 12.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text_field(view, ConnectField::Nick)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text_field(view, ConnectField::Username)),
-        )
+        .gap(scaled_px(view.style, 12.))
+        .child(cell(left))
+        .child(cell(right))
 }
 
 /// The connect-on-startup switch and its label.
@@ -274,8 +275,8 @@ mod tests {
             .collect();
         assert_eq!(
             rows.len(),
-            13,
-            "nine fields, two help marks, TLS and the startup switch"
+            17,
+            "eleven fields, four help marks, TLS and the startup switch"
         );
         assert!(rows.windows(2).all(|pair| pair[0] <= pair[1]), "{rows:?}");
         assert_eq!(form_row_of(&Stop::Network("omarchy".into())), None);
