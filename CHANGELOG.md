@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking anywhere on a network's header in the desktop sidebar opens that
+  network's Status, as the highlight under the pointer suggests. Only the icon
+  and the name did before. The chevron still only folds the network, and `edit`
+  still only opens Connect.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added
