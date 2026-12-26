@@ -5,7 +5,9 @@ use super::batch::history_config;
 use super::fixture::Fixture;
 use crate::irc::bouncer::BouncerNetworkState;
 use crate::irc::statusentry;
-use crate::session::events::SessionEvent;
+use crate::session::bouncer::BIND_UNAVAILABLE_MESSAGE;
+use crate::session::config::SessionConfig;
+use crate::session::events::{ErrorKind, SessionEvent, SessionState};
 
 const CAPS: &str = "batch soju.im/bouncer-networks soju.im/bouncer-networks-notify";
 
@@ -27,6 +29,51 @@ fn bound_fixture() -> Fixture {
     ));
     fx
 }
+
+/// A login that can bind: an account secret, and network 42 when `net_id` names it.
+fn login_config(net_id: &str) -> SessionConfig {
+    SessionConfig {
+        password: "secret".to_owned().into(),
+        bouncer_net_id: net_id.to_owned(),
+        ..history_config()
+    }
+}
+
+/// Logs in with SASL and stops just before the server's welcome.
+fn negotiated(config: SessionConfig, caps: &[&str]) -> Fixture {
+    let fx = Fixture::new(config);
+    fx.connect_tls();
+    fx.inject(&format!(":soju CAP omairc LS :sasl=PLAIN {}\r\n", caps.join(" ")));
+    for cap in caps {
+        fx.inject(&format!(":soju CAP omairc ACK :{cap}\r\n"));
+    }
+    fx.inject(":soju CAP omairc ACK :sasl\r\n:soju AUTHENTICATE +\r\n:soju 903 omairc :ok\r\n");
+    fx
+}
+
+const BOTH_CAPS: [&str; 3] = [
+    "batch",
+    "soju.im/bouncer-networks",
+    "soju.im/bouncer-networks-notify",
+];
+
+/// The names in every `BouncerNetworksChanged` so far.
+fn published(fx: &Fixture) -> Vec<Vec<String>> {
+    fx.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SessionEvent::BouncerNetworksChanged { networks, .. } => {
+                Some(networks.into_iter().map(|network| network.name).collect())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+const LISTING: &str = ":soju BATCH +1 soju.im/bouncer-networks\r\n\
+     @batch=1 :soju BOUNCER NETWORK 42 name=Libera\r\n\
+     @batch=1 :soju BOUNCER NETWORK 43 name=OFTC\r\n\
+     :soju BATCH -1\r\n";
 
 fn names(fx: &Fixture) -> Vec<String> {
     fx.session
@@ -149,4 +196,138 @@ fn the_table_is_dropped_with_the_cap_and_with_the_connection() {
     let fx = bound_fixture();
     fx.reconnect_registered();
     assert!(names(&fx).is_empty());
+}
+
+#[test]
+fn a_bound_session_binds_after_sasl_and_before_cap_end() {
+    let fx = negotiated(login_config("42"), &BOTH_CAPS);
+    let frames = fx.frames();
+    let at = |want: &str| {
+        frames
+            .iter()
+            .position(|frame| frame == want)
+            .unwrap_or_else(|| panic!("{want:?} in {frames:?}"))
+    };
+    let login = frames
+        .iter()
+        .rposition(|frame| frame.starts_with("AUTHENTICATE "))
+        .expect("a login");
+    assert!(login < at("BOUNCER BIND 42\r\n"));
+    assert_eq!(at("BOUNCER BIND 42\r\n") + 1, at("CAP END\r\n"));
+
+    fx.inject(":soju 001 omairc :Welcome\r\n:soju 005 omairc BOUNCER_NETID=42 :are supported\r\n");
+    assert_eq!(fx.session.state(), SessionState::Registered);
+    fx.inject(":soju CAP omairc NEW :setname\r\n:soju CAP omairc ACK :setname\r\n");
+    let binds = fx.frames().iter().filter(|frame| frame.contains("BIND")).count();
+    assert_eq!(binds, 1, "a registered connection cannot bind again");
+}
+
+#[test]
+fn an_unbound_session_never_binds() {
+    let fx = negotiated(login_config(""), &BOTH_CAPS);
+    assert!(fx.wrote("CAP END\r\n"));
+    assert!(!fx.frames().iter().any(|frame| frame.starts_with("BOUNCER ")));
+}
+
+#[test]
+fn a_bound_session_does_not_register_without_the_cap_or_the_login() {
+    // The server has no bouncer cap.
+    let fx = negotiated(login_config("42"), &["batch"]);
+    assert!(!fx.wrote("CAP END\r\n"));
+    assert_eq!(fx.error_messages(), [BIND_UNAVAILABLE_MESSAGE]);
+
+    // No secret, so no SASL login.
+    let mut config = login_config("42");
+    config.password = Default::default();
+    let fx = Fixture::new(config);
+    fx.connect_tls();
+    fx.inject(
+        ":soju CAP omairc LS :soju.im/bouncer-networks\r\n\
+         :soju CAP omairc ACK :soju.im/bouncer-networks\r\n",
+    );
+    assert!(!fx.wrote("CAP END\r\n"));
+    assert_eq!(fx.error_messages(), [BIND_UNAVAILABLE_MESSAGE]);
+
+    // No CAP at all, so the server registers it straight away.
+    let fx = Fixture::new(login_config("42"));
+    fx.connect_tls();
+    fx.inject(":irc 421 omairc CAP :Unknown command\r\n:irc 001 omairc :Welcome\r\n");
+    assert_eq!(fx.registered_count(), 0);
+    assert_eq!(fx.error_messages(), [BIND_UNAVAILABLE_MESSAGE]);
+}
+
+#[test]
+fn a_refused_bind_fails_the_session_for_good() {
+    for (reply, want) in [
+        ("INVALID_NETID 42 :Unknown network ID", "Unknown network ID"),
+        ("UNKNOWN_ERROR BIND :pass hunter2 is wrong", "The bouncer refused this network"),
+    ] {
+        let fx = negotiated(login_config("42"), &BOTH_CAPS);
+        fx.inject(&format!(
+            ":soju FAIL BOUNCER {reply}\r\n:soju 001 omairc :Welcome\r\n"
+        ));
+        assert_eq!(fx.errors(), [(ErrorKind::Registration, want.to_owned())]);
+        assert_eq!(fx.session.state(), SessionState::Failed);
+        assert_eq!(fx.registered_count(), 0);
+        assert!(fx.reconnects().is_empty());
+    }
+}
+
+#[test]
+fn an_unbound_session_reports_the_listing_and_each_change() {
+    let fx = negotiated(login_config(""), &BOTH_CAPS);
+    fx.inject(":soju 001 omairc :Welcome\r\n:soju BOUNCER NETWORK 41 name=Early\r\n");
+    assert!(published(&fx).is_empty(), "a partial table is not the list");
+
+    fx.inject(LISTING);
+    fx.inject(
+        ":soju BOUNCER NETWORK 43 name=Ergo\r\n\
+         :soju BOUNCER NETWORK 43 name=Ergo\r\n\
+         :soju BOUNCER NETWORK 42 *\r\n",
+    );
+    let lists = [vec!["Libera", "OFTC"], vec!["Libera", "Ergo"], vec!["Ergo"]];
+    assert_eq!(published(&fx), lists);
+
+    fx.inject(":soju CAP omairc DEL :soju.im/bouncer-networks\r\n");
+    fx.reconnect_registered();
+    assert_eq!(published(&fx), lists, "losing the cap or the connection says nothing");
+}
+
+#[test]
+fn a_bound_session_does_not_report_the_listing() {
+    let fx = negotiated(login_config("42"), &BOTH_CAPS);
+    fx.inject(":soju 001 omairc :Welcome\r\n");
+    fx.inject(LISTING);
+    assert!(published(&fx).is_empty());
+
+    // An `account/network` login, which the server bound.
+    let fx = negotiated(login_config(""), &BOTH_CAPS);
+    fx.inject(":soju 001 omairc :Welcome\r\n:soju 005 omairc BOUNCER_NETID=42 :are supported\r\n");
+    fx.inject(LISTING);
+    assert!(published(&fx).is_empty());
+}
+
+#[test]
+fn the_listing_is_requested_only_when_the_server_will_not_send_it() {
+    let asks = |fx: &Fixture| {
+        let frames = fx.frames();
+        frames.iter().filter(|frame| frame.contains("LISTNETWORKS")).count()
+    };
+    let welcome = ":soju 001 omairc :Welcome\r\n:soju 422 omairc :No MOTD\r\n";
+
+    let fx = negotiated(login_config(""), &BOTH_CAPS);
+    fx.inject(welcome);
+    assert_eq!(asks(&fx), 0, "notify sends it unasked");
+
+    let fx = negotiated(login_config(""), &BOTH_CAPS[..2]);
+    fx.inject(welcome);
+    assert_eq!(asks(&fx), 1);
+    fx.inject(LISTING);
+    assert_eq!(published(&fx), [["Libera", "OFTC"]]);
+    fx.inject(":soju 422 omairc :No MOTD\r\n");
+    assert_eq!(asks(&fx), 1, "a later /motd does not ask again");
+
+    let fx = negotiated(login_config("42"), &BOTH_CAPS[..2]);
+    fx.inject(welcome);
+    assert_eq!(asks(&fx), 0, "a bound connection does not manage the login");
 }

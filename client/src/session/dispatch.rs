@@ -98,6 +98,10 @@ impl Core {
         self.apply_isupport(&message);
         if command == "376" || command == "422" {
             self.features.mark_case_mapping_known();
+            // With the notify cap the server lists the networks unasked.
+            if !self.caps.enabled().contains(IrcCapability::BouncerNetworksNotify) {
+                self.request_bouncer_listing();
+            }
         }
 
         if command == "BATCH" {
@@ -235,6 +239,9 @@ impl Core {
             }
         }
 
+        if self.fail_refused_bind(&message) {
+            return;
+        }
         if command == "FAIL" {
             self.handle_chat_history_fail(&message);
             self.handle_read_marker_fail(&message);
@@ -331,10 +338,7 @@ impl Core {
         let Some(reason) = super::malformed::registration_sentence(message) else {
             return fallback.to_owned();
         };
-        if !crate::irc::secretpolicy::allows_transcript(&reason, &self.channel_types) {
-            return fallback.to_owned();
-        }
-        if crate::irc::secretpolicy::redact_preview_line(&reason, &self.channel_types).is_some() {
+        if !crate::irc::secretpolicy::allows_sentence(&reason, &self.channel_types) {
             return fallback.to_owned();
         }
         reason

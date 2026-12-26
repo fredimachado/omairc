@@ -13,6 +13,7 @@ use crate::storage::credentialstore::{PURPOSE_NICKSERV, PURPOSE_PASSWORD};
 use crate::storage::profilestore::Profile;
 use crate::storage::settings::Status;
 
+use super::bouncernetworks::is_child_id_of;
 use super::controller::Controller;
 
 impl Controller {
@@ -25,17 +26,15 @@ impl Controller {
         ids.extend(self.last_errors.keys().filter(|id| !id.is_empty()).cloned());
         ids.extend(self.console.network_ids());
         ids.extend(self.profiles.keys().cloned());
+        ids.extend(self.bouncers.values().flatten().map(|child| child.network_id.clone()));
         ids.into_iter().collect()
     }
 
     /// The network ids in display order (`NetworkOrder`): the recorded order first
     /// keeping only known networks (`known_network_ids`), then any other known network
-    /// in id order.
+    /// in id order. The networks behind a bouncer always follow it, in the bouncer's order.
     pub fn network_order(&self) -> Vec<String> {
         let known = self.known_network_ids();
-        if self.network_order.is_empty() {
-            return known;
-        }
         let mut seen = BTreeSet::new();
         let mut order = Vec::with_capacity(known.len());
         for id in &self.network_order {
@@ -50,15 +49,21 @@ impl Controller {
                 order.push(id);
             }
         }
-        order
+        self.with_bouncer_networks(order)
     }
 
-    /// Records the sidebar order (`SetNetworkOrder`). An unchanged order does nothing.
+    /// Records the sidebar order (`SetNetworkOrder`). An unchanged order does nothing. A
+    /// network behind a bouncer has no place of its own to record.
     pub fn set_network_order(&mut self, order: &[String]) {
+        let order: Vec<String> = order
+            .iter()
+            .filter(|id| self.bouncer_child(id).is_none())
+            .cloned()
+            .collect();
         if self.network_order == order {
             return;
         }
-        self.network_order = order.to_vec();
+        self.network_order = order;
         self.persist_network_order();
         self.queue(vec![ViewNotify::Conversations]);
     }
@@ -148,7 +153,7 @@ impl Controller {
         let post_collapsed: Vec<String> = self
             .collapsed_network_ids()
             .into_iter()
-            .filter(|id| id != network_id)
+            .filter(|id| id != network_id && !is_child_id_of(id, network_id))
             .collect();
         let persist_status =
             self.persist_forget_network(network_id, had_profile, &post_order, &post_collapsed);
@@ -174,6 +179,7 @@ impl Controller {
             self.disconnect(network_id);
         }
         self.manager.discard(network_id);
+        self.forget_bouncer_networks(network_id);
         self.autoaway_forget_network(network_id);
         self.read_marker_forget_network(network_id);
         self.monitor_forget_presence(network_id);
@@ -220,11 +226,18 @@ impl Controller {
         }
     }
 
-    /// Collapsed network ids in sidebar display order.
+    /// Collapsed network ids in sidebar display order, then the ones behind a saved bouncer
+    /// that has not listed its networks yet, so a save before that keeps them folded.
     pub(super) fn collapsed_network_ids(&self) -> Vec<String> {
-        self.network_order()
-            .into_iter()
-            .filter(|id| self.network_collapsed.contains(id))
+        let order = self.network_order();
+        let unlisted = self.network_collapsed.iter().filter(|id| {
+            !order.contains(id) && self.profiles.keys().any(|parent| is_child_id_of(id, parent))
+        });
+        order
+            .iter()
+            .filter(|id| self.network_collapsed.contains(*id))
+            .chain(unlisted)
+            .cloned()
             .collect()
     }
 
@@ -304,6 +317,9 @@ impl Controller {
     }
 
     fn is_movable_network(&self, network_id: &str) -> bool {
+        if self.bouncer_child(network_id).is_some() {
+            return false;
+        }
         if self.is_stored_network(network_id) {
             return true;
         }

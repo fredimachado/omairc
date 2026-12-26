@@ -159,6 +159,15 @@ func Nick(nickname string) (string, error) {
 	return Line("NICK " + nickname)
 }
 
+// BouncerBind builds BOUNCER BIND <netid>, which ties an unregistered connection
+// to one network.
+func BouncerBind(netID string) (string, error) {
+	if !isSingleField(netID) {
+		return "", ErrorInvalidField
+	}
+	return Line("BOUNCER BIND " + netID)
+}
+
 // User builds the USER line with the fixed "8 *:realname" shape.
 func User(username, realname string) (string, error) {
 	if !isSingleField(username) || realname == "" || containsForbidden(realname) {

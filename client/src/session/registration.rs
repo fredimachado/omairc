@@ -130,6 +130,10 @@ impl Core {
             return;
         }
 
+        if self.fail_if_unbound() {
+            return;
+        }
+
         let assigned = message.text_param(0);
         if !assigned.is_empty() {
             self.nickname = assigned;

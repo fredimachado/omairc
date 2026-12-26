@@ -137,3 +137,199 @@ func TestBouncerTableIsDroppedWithTheCapAndWithTheConnection(t *testing.T) {
 	fixture.reconnectRegistered()
 	assertBouncerNames(t, fixture, "")
 }
+
+// bouncerLoginConfig can bind: an account secret, and a network when netID names
+// one.
+func bouncerLoginConfig(netID string) SessionConfig {
+	config := sessionTestConfig(sessionTestNetworkID)
+	config.AutojoinChannels = nil
+	config.Password = "secret"
+	config.BouncerNetID = netID
+	return config
+}
+
+// newNegotiatedBouncer logs in with SASL and stops just before the welcome.
+func newNegotiatedBouncer(t *testing.T, config SessionConfig, caps ...string) *sessionFixture {
+	t.Helper()
+	fixture := newSessionFixture(t, config)
+	fixture.connectTLS()
+	fixture.inject(":soju CAP omairc LS :sasl=PLAIN " + strings.Join(caps, " ") + "\r\n")
+	for _, name := range caps {
+		fixture.inject(":soju CAP omairc ACK :" + name + "\r\n")
+	}
+	fixture.inject(":soju CAP omairc ACK :sasl\r\n:soju AUTHENTICATE +\r\n:soju 903 omairc :ok\r\n")
+	return fixture
+}
+
+var bothBouncerCaps = []string{"batch", "soju.im/bouncer-networks", "soju.im/bouncer-networks-notify"}
+
+const bouncerListing = ":soju BATCH +1 soju.im/bouncer-networks\r\n" +
+	"@batch=1 :soju BOUNCER NETWORK 42 name=Libera\r\n" +
+	"@batch=1 :soju BOUNCER NETWORK 43 name=OFTC\r\n" +
+	":soju BATCH -1\r\n"
+
+// assertBouncerLists checks the names in every BouncerNetworksChanged so far.
+func assertBouncerLists(t *testing.T, fixture *sessionFixture, want ...string) {
+	t.Helper()
+	var got []string
+	for _, networks := range fixture.handler.bouncerLists {
+		var names []string
+		for _, network := range networks {
+			names = append(names, network.Name)
+		}
+		got = append(got, strings.Join(names, " "))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("lists = %q, want %q", got, want)
+	}
+}
+
+func assertBindUnavailable(t *testing.T, fixture *sessionFixture) {
+	t.Helper()
+	if fixture.wrote("CAP END\r\n") {
+		t.Error("CAP END was sent")
+	}
+	if got := fixture.handler.errors; len(got) != 1 || got[0].message != BindUnavailableMessage {
+		t.Errorf("errors = %+v", got)
+	}
+	if fixture.handler.registered != 0 {
+		t.Error("the session registered")
+	}
+}
+
+func countFrames(fixture *sessionFixture, needle string) int {
+	count := 0
+	for _, frame := range fixture.frames() {
+		if strings.Contains(frame, needle) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestABoundSessionBindsAfterSASLAndBeforeCapEnd(t *testing.T) {
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps...)
+	login := -1
+	for index, frame := range fixture.frames() {
+		if strings.HasPrefix(frame, "AUTHENTICATE ") {
+			login = index
+		}
+	}
+	bind := slices.Index(fixture.frames(), "BOUNCER BIND 42\r\n")
+	end := slices.Index(fixture.frames(), "CAP END\r\n")
+	if login < 0 || login >= bind || bind+1 != end {
+		t.Fatalf("login %d, bind %d, CAP END %d in %q", login, bind, end, fixture.frames())
+	}
+
+	fixture.inject(":soju 001 omairc :Welcome\r\n:soju 005 omairc BOUNCER_NETID=42 :are supported\r\n")
+	if got := fixture.session.State(); got != StateRegistered {
+		t.Fatalf("state = %v", got)
+	}
+	fixture.inject(":soju CAP omairc NEW :setname\r\n:soju CAP omairc ACK :setname\r\n")
+	if got := countFrames(fixture, "BIND"); got != 1 {
+		t.Fatalf("%d binds: a registered connection cannot bind again", got)
+	}
+}
+
+func TestAnUnboundSessionNeverBinds(t *testing.T) {
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps...)
+	if !fixture.wrote("CAP END\r\n") || countFrames(fixture, "BOUNCER ") != 0 {
+		t.Fatalf("frames = %q", fixture.frames())
+	}
+}
+
+func TestABoundSessionDoesNotRegisterWithoutTheCapOrTheLogin(t *testing.T) {
+	// The server has no bouncer cap.
+	assertBindUnavailable(t, newNegotiatedBouncer(t, bouncerLoginConfig("42"), "batch"))
+
+	// No secret, so no SASL login.
+	config := bouncerLoginConfig("42")
+	config.Password = ""
+	fixture := newSessionFixture(t, config)
+	fixture.connectTLS()
+	fixture.inject(":soju CAP omairc LS :soju.im/bouncer-networks\r\n" +
+		":soju CAP omairc ACK :soju.im/bouncer-networks\r\n")
+	assertBindUnavailable(t, fixture)
+
+	// No CAP at all, so the server registers it straight away.
+	fixture = newSessionFixture(t, bouncerLoginConfig("42"))
+	fixture.connectTLS()
+	fixture.inject(":irc 421 omairc CAP :Unknown command\r\n:irc 001 omairc :Welcome\r\n")
+	assertBindUnavailable(t, fixture)
+}
+
+func TestARefusedBindFailsTheSessionForGood(t *testing.T) {
+	for reply, want := range map[string]string{
+		"INVALID_NETID 42 :Unknown network ID":      "Unknown network ID",
+		"UNKNOWN_ERROR BIND :pass hunter2 is wrong": "The bouncer refused this network",
+	} {
+		fixture := newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps...)
+		fixture.inject(":soju FAIL BOUNCER " + reply + "\r\n:soju 001 omairc :Welcome\r\n")
+		got := fixture.handler.errors
+		if len(got) != 1 || got[0].kind != ErrorRegistration || got[0].message != want {
+			t.Errorf("errors = %+v, want %q", got, want)
+		}
+		if state := fixture.session.State(); state != StateFailed {
+			t.Errorf("state = %v", state)
+		}
+		if fixture.handler.registered != 0 || len(fixture.handler.reconnects) != 0 {
+			t.Error("the session registered or retried")
+		}
+	}
+}
+
+func TestAnUnboundSessionReportsTheListingAndEachChange(t *testing.T) {
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps...)
+	fixture.inject(":soju 001 omairc :Welcome\r\n:soju BOUNCER NETWORK 41 name=Early\r\n")
+	// A partial table is not the list.
+	assertBouncerLists(t, fixture)
+
+	fixture.inject(bouncerListing)
+	fixture.inject(":soju BOUNCER NETWORK 43 name=Ergo\r\n" +
+		":soju BOUNCER NETWORK 43 name=Ergo\r\n" +
+		":soju BOUNCER NETWORK 42 *\r\n")
+	assertBouncerLists(t, fixture, "Libera OFTC", "Libera Ergo", "Ergo")
+
+	// Losing the cap or the connection says nothing.
+	fixture.inject(":soju CAP omairc DEL :soju.im/bouncer-networks\r\n")
+	fixture.reconnectRegistered()
+	assertBouncerLists(t, fixture, "Libera OFTC", "Libera Ergo", "Ergo")
+}
+
+func TestABoundSessionDoesNotReportTheListing(t *testing.T) {
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps...)
+	fixture.inject(":soju 001 omairc :Welcome\r\n" + bouncerListing)
+	assertBouncerLists(t, fixture)
+
+	// An account/network login, which the server bound.
+	fixture = newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps...)
+	fixture.inject(":soju 001 omairc :Welcome\r\n" +
+		":soju 005 omairc BOUNCER_NETID=42 :are supported\r\n" + bouncerListing)
+	assertBouncerLists(t, fixture)
+}
+
+func TestTheListingIsRequestedOnlyWhenTheServerWillNotSendIt(t *testing.T) {
+	const welcome = ":soju 001 omairc :Welcome\r\n:soju 422 omairc :No MOTD\r\n"
+	assertAsks := func(fixture *sessionFixture, want int, why string) {
+		t.Helper()
+		if got := countFrames(fixture, "LISTNETWORKS"); got != want {
+			t.Fatalf("%d requests, want %d: %s", got, want, why)
+		}
+	}
+
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps...)
+	fixture.inject(welcome)
+	assertAsks(fixture, 0, "notify sends it unasked")
+
+	fixture = newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps[:2]...)
+	fixture.inject(welcome)
+	assertAsks(fixture, 1, "nothing sends it unasked")
+	fixture.inject(bouncerListing)
+	assertBouncerLists(t, fixture, "Libera OFTC")
+	fixture.inject(":soju 422 omairc :No MOTD\r\n")
+	assertAsks(fixture, 1, "a later /motd does not ask again")
+
+	fixture = newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps[:2]...)
+	fixture.inject(welcome)
+	assertAsks(fixture, 0, "a bound connection does not manage the login")
+}

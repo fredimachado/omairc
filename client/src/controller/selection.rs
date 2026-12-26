@@ -369,7 +369,7 @@ impl Controller {
         let next = if was_selected {
             let ordered = self
                 .reducer
-                .sidebar_order_with_networks(&self.network_order);
+                .sidebar_order_with_networks(&self.network_order());
             neighbor_after_drop(&ordered, &key)
         } else {
             None

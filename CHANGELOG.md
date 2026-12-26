@@ -13,9 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above the passwords. SASL logs in as `account/network` (or the nick when
   Account is empty), so a soju or ZNC login can pick its upstream network
   without editing the settings file.
-- Both clients now understand soju's `soju.im/bouncer-networks` messages. The
-  networks are not listed anywhere yet. When the network you are connected
-  through comes up or goes down, Status says `Bouncer connected to <network>`
+- Both clients show every network behind a soju login. Save the bouncer with
+  Bouncer network left empty, and each network it has gets its own connection
+  and its own section under the bouncer in the sidebar, with no profile to fill
+  in. Networks added, renamed or removed on the bouncer follow at once. One that
+  the bouncer cannot reach says why under its name. Disconnect and Remove on the
+  bouncer cover its networks, and `edit` on any of them opens the bouncer's
+  settings. A profile that sets Bouncer network stays that one network.
+- When the network you are connected through comes up or goes down, Status says `Bouncer connected to <network>`
   or `Bouncer disconnected from <network>`, in place of the `BouncerServ`
   notice, which soju no longer sends to such a client. A failure still arrives
   as a `BouncerServ` notice with its reason.

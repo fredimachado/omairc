@@ -204,7 +204,7 @@ impl Core {
         }
 
         if let Some(networks) = frame.bouncer {
-            self.bouncer_networks = networks;
+            self.take_bouncer_listing(networks);
             return;
         }
 

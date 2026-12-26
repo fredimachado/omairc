@@ -21,7 +21,6 @@ use crate::irc::pref::PrefName;
 use crate::irc::presence::AVATAR_KEY;
 use crate::irc::viewnotify::ViewNotify;
 use crate::session::clock::Clock;
-use crate::session::config::SessionConfig;
 use crate::session::events::SessionState;
 use crate::irc::event::Event;
 use crate::storage::credentialstore::{
@@ -141,7 +140,7 @@ impl Controller {
             let Some(wait) = self.keychain_waits.get(&network_id).copied() else {
                 continue;
             };
-            let profile = match self.profiles.get(&network_id) {
+            let profile = match self.connection_profile(&network_id) {
                 Some(profile) if profile.is_complete() => profile.clone(),
                 _ => {
                     self.keychain_waits.remove(&network_id);
@@ -265,9 +264,10 @@ impl Controller {
 
     /// Starts a saved network (`Start`, for a network that is not a seeded demo). A session
     /// built from the same profile is reused. A changed profile, or none yet, rebuilds the
-    /// session through the transport factory. A missing or incomplete profile is refused.
+    /// session through the transport factory. A missing or incomplete profile is refused. A
+    /// network behind a bouncer starts from the bouncer's profile.
     pub(super) fn start_profile(&mut self, network_id: &str) -> bool {
-        let profile = match self.profiles.get(network_id) {
+        let profile = match self.connection_profile(network_id) {
             Some(profile) if profile.is_complete() => profile.clone(),
             // No usable profile: the build's answer for an unknown network decides the reason.
             _ => return self.refuse_start(network_id),
@@ -283,10 +283,17 @@ impl Controller {
             );
             return false;
         }
-        let candidate = self.applied_session_for(&profile);
-        let reusable = self.applied_sessions.get(network_id) == Some(&candidate)
-            && self.manager.find(network_id).is_some();
+        let candidate = self.applied_session_for(network_id, &profile);
+        let applied = self.applied_sessions.get(network_id);
+        let reusable = applied == Some(&candidate) && self.manager.find(network_id).is_some();
         if !reusable {
+            let same_login = applied.is_some_and(|applied| {
+                applied.profile.host.trim() == profile.host.trim()
+                    && applied.profile.sasl_account() == profile.sasl_account()
+            });
+            if !same_login {
+                self.forget_bouncer_networks(network_id);
+            }
             self.manager.discard(network_id);
             self.applied_profile_avatars.remove(network_id);
             self.autoaway_forget_network(network_id);
@@ -299,13 +306,23 @@ impl Controller {
                     return false;
                 }
             };
-            let config = self.session_config(&profile);
+            let config = self.session_config(network_id, &profile);
             if let Err(error) = self.manager.create(config, transport, self.clock.clone()) {
                 self.refuse_with(network_id, &error.to_string());
                 return false;
             }
             self.applied_sessions.insert(network_id.to_owned(), candidate);
             self.attach_store_hooks(network_id);
+        }
+        // A bouncer that is up already sends no new list, so its networks start here.
+        if reusable && self.manager.is_live(network_id) {
+            for child in self.bouncer_child_ids(network_id) {
+                if !self.manager.is_live(&child) {
+                    self.start(&child);
+                }
+            }
+        } else if self.profiles.contains_key(network_id) {
+            self.bouncer_restarts.insert(network_id.to_owned());
         }
         self.manager.activate(network_id)
     }
@@ -749,23 +766,6 @@ impl Controller {
         )
     }
 
-    /// What Apply compares to decide whether a running session can be kept. The name, the
-    /// icon colour and Connect automatically on startup are left out: the session does not
-    /// use them (the sidebar names a network from its profile), so changing them saves
-    /// without reconnecting.
-    fn applied_session_for(&self, profile: &Profile) -> AppliedSession {
-        AppliedSession {
-            profile: Profile {
-                name: String::new(),
-                icon_color: None,
-                connect_on_startup: false,
-                ..profile.clone()
-            },
-            password: self.secret_text(profile, PURPOSE_PASSWORD),
-            nickserv_password: self.secret_text(profile, PURPOSE_NICKSERV),
-        }
-    }
-
     pub(super) fn queue_slot_removals(&mut self, profile: &Profile, purpose: &'static str) {
         self.credentials
             .pending_mut()
@@ -848,55 +848,9 @@ impl Controller {
             )
     }
 
-    /// Builds and registers a session for a profile through the transport factory. A
-    /// refused transport leaves no session, and the start reports the reason.
-    fn register_session(&mut self, profile: &Profile) {
-        if self.manager.find(&profile.network_id).is_some() {
-            return;
-        }
-        let Ok(transport) = self.transports.open(&profile.network_id) else {
-            return;
-        };
-        let config = self.session_config(profile);
-        if self
-            .manager
-            .create(config, transport, self.clock.clone())
-            .is_ok()
-        {
-            self.applied_sessions
-                .insert(profile.network_id.clone(), self.applied_session_for(profile));
-            self.attach_store_hooks(&profile.network_id);
-        }
-    }
-
-    /// The session settings a profile gives (`IrcConnection::reconcile`'s config).
-    fn session_config(&self, profile: &Profile) -> SessionConfig {
-        let nick = profile.nick.trim();
-        let mut config = SessionConfig::with_defaults(
-            &profile.network_id,
-            &profile.resolved_name(),
-            profile.host.trim(),
-            nick,
-        );
-        config.port = profile.port;
-        config.tls_enabled = profile.tls;
-        if !profile.username.trim().is_empty() {
-            config.username = profile.username.trim().to_owned();
-        }
-        if !profile.realname.trim().is_empty() {
-            config.realname = profile.realname.trim().to_owned();
-        }
-        config.password = self.secret_text(profile, PURPOSE_PASSWORD);
-        config.nickserv_password = self.secret_text(profile, PURPOSE_NICKSERV);
-        config.sasl_account = profile.sasl_account();
-        config.autojoin_channels = profile.autojoin_channels.clone();
-        config.autojoin_keys = profile.autojoin_keys.clone();
-        config
-    }
-
     /// A profile's stored secret, or an empty one when the store has none or cannot answer. A
     /// session starts without the password in that case, and the Connect sheet says why.
-    fn secret_text(&self, profile: &Profile, purpose: &'static str) -> Secret {
+    pub(super) fn secret_text(&self, profile: &Profile, purpose: &'static str) -> Secret {
         read_slot_sync(self.credentials.as_ref(), profile, purpose)
             .ok()
             .flatten()

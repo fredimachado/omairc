@@ -209,7 +209,7 @@ impl Controller {
     pub fn conversations(&self) -> Vec<ConversationRow> {
         let now = self.clock.now();
         self.reducer
-            .sidebar_order_with_networks(&self.network_order)
+            .sidebar_order_with_networks(&self.network_order())
             .into_iter()
             .filter_map(|key| {
                 let conversation = self.reducer.find(&key)?;
@@ -384,11 +384,14 @@ impl Controller {
         }
     }
 
-    /// A network's name before any clash suffix: its saved profile's name, else the name its
-    /// live session was built with. `None` for a network with neither.
+    /// A network's name before any clash suffix: its saved profile's name, else the one its
+    /// bouncer gives it, else the name its live session was built with. `None` for a network with neither.
     fn network_base_name(&self, network_id: &str) -> Option<String> {
         if let Some(profile) = self.profiles.get(network_id) {
             return Some(profile.resolved_name());
+        }
+        if let Some((_, child)) = self.bouncer_child(network_id) {
+            return Some(child.name());
         }
         self.session(network_id).map(|session| session.name())
     }
@@ -398,8 +401,7 @@ impl Controller {
         match self.session(network_id) {
             Some(session) => session.nick(),
             None => self
-                .profiles
-                .get(network_id)
+                .connection_profile(network_id)
                 .map(|profile| profile.nick.trim().to_owned())
                 .unwrap_or_default(),
         }

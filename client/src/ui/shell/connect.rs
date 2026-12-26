@@ -48,10 +48,11 @@ impl Shell {
 
     /// Selects `network_id` in the rail, then shows the sheet. Opening asks for the
     /// first field to take focus. The rail select is refused while a draft is dirty
-    /// as Qt's is, so the sheet opens on the network that was being edited.
+    /// as Qt's is, so the sheet opens on the network that was being edited. A network behind a
+    /// bouncer opens the bouncer's settings.
     fn present_connect(&mut self, network_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.connect_open;
-        self.connect.select(network_id);
+        self.connect.select(&self.controller.profile_network(network_id));
         if !was_open {
             let first = self.connect.initial_focus();
             self.connect.request_focus(first);
@@ -177,14 +178,16 @@ impl Shell {
         }
         let populated = self.populated_networks();
         let network_id = self.connect.selected().to_owned();
-        let was_status = self.status_network().as_deref() == Some(network_id.as_str());
+        let was_status = self
+            .status_network()
+            .is_some_and(|shown| self.controller.profile_network(&shown) == network_id);
         let outcome = {
             let controller = &mut self.controller;
             self.connect
                 .remove_with_forget(&populated, |id| controller.forget_network(id))
         };
         if let RemoveOutcome::Removed(_) = outcome {
-            self.after_network_removed(&network_id, was_status, window, cx);
+            self.after_network_removed(was_status, window, cx);
         }
         cx.notify();
     }
@@ -530,14 +533,10 @@ impl Shell {
     /// left, and Status goes back to the conversation. Focus stays in Connect.
     fn after_network_removed(
         &mut self,
-        network_id: &str,
         was_status: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar.focus.as_deref() == Some(network_id) {
-            self.sidebar.focus = None;
-        }
         // The controller dropped the selection with the network. The first row left takes
         // it (the model only removes a network when another one has a conversation).
         if self.controller.selected().is_none() {

@@ -20,25 +20,35 @@ impl Controller {
     }
 
     /// Sends QUIT with `reason` and stops `network_id`'s session. `/disconnect <reason>` and
-    /// `/quit <reason>` run through here, as does `disconnect`.
+    /// `/quit <reason>` run through here, as does `disconnect`. A bouncer takes the networks
+    /// behind it down too.
     pub(super) fn disconnect_with_reason(&mut self, network_id: &str, reason: &str) -> bool {
         self.pump();
-        let Some(session) = self.manager.find(network_id) else {
-            return false;
-        };
-        if !session.quit(reason) {
-            return false;
+        let mut stopped = self
+            .manager
+            .find(network_id)
+            .is_some_and(|session| session.quit(reason));
+        if stopped {
+            self.queue(vec![ViewNotify::Status]);
+            self.pump();
         }
-        self.queue(vec![ViewNotify::Status]);
-        self.pump();
-        true
+        self.bouncer_restarts.remove(network_id);
+        for child in self.bouncer_child_ids(network_id) {
+            stopped |= self.disconnect_with_reason(&child, reason);
+        }
+        stopped
     }
 
     /// Whether `network_id` can be disconnected: its session is live or reconnecting, so
     /// Disconnect has something to stop. Connecting
-    /// counts as live, as it does in Qt. False for a network with no session.
+    /// counts as live, as it does in Qt. False for a network with no session. A bouncer counts
+    /// while any network behind it does.
     pub fn can_disconnect(&self, network_id: &str) -> bool {
         self.manager.is_live(network_id)
+            || self
+                .bouncer_child_ids(network_id)
+                .iter()
+                .any(|child| self.manager.is_live(child))
     }
 
     /// Whether `start` left `network_id` waiting on a keychain read, so it connects as soon

@@ -195,7 +195,7 @@ impl Controller {
     /// Reading them clears nothing.
     pub fn cli_conversations(&self, network_id: &str) -> Vec<CliConversation> {
         self.reducer
-            .sidebar_order_with_networks(&self.network_order)
+            .sidebar_order_with_networks(&self.network_order())
             .into_iter()
             .filter(|key| key.network_id == network_id)
             .filter_map(|key| {

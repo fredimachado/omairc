@@ -144,6 +144,11 @@ func (h *commandFakeHost) NoteManualAway(networkID string) {
 	h.manualAway = append(h.manualAway, networkID)
 }
 
+func (h *commandFakeHost) Disconnect(networkID, reason string) bool {
+	s := h.SessionForNetwork(networkID)
+	return s != nil && s.Quit(reason)
+}
+
 func (h *commandFakeHost) NoteAwayCleared(networkID string) {
 	h.awayCleared = append(h.awayCleared, networkID)
 }
