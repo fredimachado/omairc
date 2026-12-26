@@ -27,6 +27,7 @@
 
 pub mod autoawayruntime;
 pub mod avatars;
+pub mod bounceredit;
 pub mod bouncernetworks;
 pub mod channellist;
 pub mod cli;

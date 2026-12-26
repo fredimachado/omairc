@@ -264,6 +264,7 @@ impl Controller {
         if let Some(profile) = profile {
             self.queue_slot_removals(&profile, PURPOSE_PASSWORD);
             self.queue_slot_removals(&profile, PURPOSE_NICKSERV);
+            self.delete_bouncer_passwords(&profile);
         }
         for key in self.credentials.pending().network(network_id) {
             self.delete_key(&key);

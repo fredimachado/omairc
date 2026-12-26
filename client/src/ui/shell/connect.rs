@@ -48,11 +48,11 @@ impl Shell {
 
     /// Selects `network_id` in the rail, then shows the sheet. Opening asks for the
     /// first field to take focus. The rail select is refused while a draft is dirty
-    /// as Qt's is, so the sheet opens on the network that was being edited. A network behind a
-    /// bouncer opens the bouncer's settings.
+    /// as Qt's is, so the sheet opens on the network that was being edited.
     fn present_connect(&mut self, network_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.connect_open;
-        self.connect.select(&self.controller.profile_network(network_id));
+        self.sync_connect_bouncers();
+        self.connect.select(network_id);
         if !was_open {
             let first = self.connect.initial_focus();
             self.connect.request_focus(first);
@@ -103,6 +103,10 @@ impl Shell {
         if !self.chord_live(Chord::ConnectApply, window, cx) {
             return;
         }
+        if self.connect.behind().is_some() {
+            self.connect_apply_to_bouncer(window, cx);
+            return;
+        }
         let edits = SecretEdits {
             password: self.connect.secret_edit(Secret::Password),
             nickserv: self.connect.secret_edit(Secret::NickServ),
@@ -136,9 +140,10 @@ impl Shell {
     }
 
     /// Whether the selected network's session can be stopped, so the footer offers
-    /// Disconnect. The controller answers it, so the sheet never holds a copy.
+    /// Disconnect. The controller answers it, so the sheet never holds a copy. A bouncer's
+    /// networks go with the bouncer.
     pub fn connect_disconnectable(&self) -> bool {
-        self.controller.can_disconnect(self.connect.selected())
+        self.connect.behind().is_none() && self.controller.can_disconnect(self.connect.selected())
     }
 
     /// The Disconnect button. It stops the selected network's
@@ -174,6 +179,10 @@ impl Shell {
     /// sentence the same way a failed Apply does.
     pub fn connect_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chord_live(Chord::ConnectRemove, window, cx) {
+            return;
+        }
+        if self.connect.behind().is_some() {
+            self.connect_remove_from_bouncer(cx);
             return;
         }
         let populated = self.populated_networks();
@@ -217,14 +226,13 @@ impl Shell {
         if !self.chord_live(chord, window, cx) {
             return;
         }
-        let on_rail = matches!(
-            self.connect_focused(window),
-            Some(Stop::Network(_) | Stop::AddNetwork)
-        );
+        let focused = self.connect_focused(window);
+        let on_rail = focused.as_ref().is_some_and(Stop::on_rail);
         let Some(target) = self.connect.walk_network(delta) else {
             return;
         };
-        if on_rail {
+        // A bouncer's network has fewer fields, so the one that had focus can be gone.
+        if on_rail || (focused.is_some() && self.connect_focused(window).is_none()) {
             self.focus_connect(Stop::Network(target), window, cx);
         } else {
             self.reveal_connect(&Stop::Network(target));
@@ -286,7 +294,7 @@ impl Shell {
         {
             self.connect_ui.rail_scroll.scroll_to_item(index);
         }
-        if let Some(row) = form_row_of(stop) {
+        if let Some(row) = form_row_of(stop, self.connect.behind().is_some()) {
             self.connect_ui.form_scroll.scroll_to_item(row);
         }
     }
@@ -307,6 +315,9 @@ impl Shell {
                 self.focus_connect(Stop::Network(network_id), window, cx);
             }
             Stop::AddNetwork => self.connect_add(window, cx),
+            Stop::AddBouncerNetwork(bouncer) => {
+                self.connect.add_to_bouncer(&bouncer);
+            }
             Stop::ShortcutsHint => self.toggle_shortcuts(window, cx),
             Stop::Tls => {
                 let on = !self.connect.tls();
@@ -380,6 +391,7 @@ impl Shell {
             Some(
                 stop @ (Stop::Tab(_)
                 | Stop::AddNetwork
+                | Stop::AddBouncerNetwork(_)
                 | Stop::ShortcutsHint
                 | Stop::Remove
                 | Stop::Discard

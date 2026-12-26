@@ -8,6 +8,8 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/fredimachado/omairc/tui/internal/connection"
 )
 
 // This file is the Connect sheet: the first-run overlay, the Connection and
@@ -83,13 +85,15 @@ type connectStopKind int
 
 const (
 	stopNetwork connectStopKind = iota
+	// stopAddBouncerNetwork adds a network to the bouncer whose row is index.
+	stopAddBouncerNetwork
 	stopAddNetwork
 	stopField
 	stopFooter
 )
 
 // connectStop is one stop in the sheet's ordered focus walk: a network rail
-// row, the Add control, a form field, or a footer button. A field's index is
+// row, an Add control, a form field, or a footer button. A field's index is
 // its connectField or prefField, and a footer button's is its footerAction, so
 // a stop names the same control however many stops come before it. That
 // matches the desktop's Stop enum in `client/src/model/connect.rs`.
@@ -120,10 +124,11 @@ var footerLabels = map[footerAction]string{
 // moment an edit makes the draft dirty, and a position would then name the
 // next field, so Name's text would show in Host and commit into it.
 type connectSheetState struct {
-	tab         connectTab
-	focus       connectStop
-	input       textinput.Model
-	armedRemove bool
+	tab   connectTab
+	focus connectStop
+	input textinput.Model
+	// armedRemove is the network the next Remove takes out, or "".
+	armedRemove string
 }
 
 // newConnectSheetState builds the sheet's one live text field through the
@@ -146,8 +151,7 @@ func (m *Model) connectVisible() bool {
 
 // openConnect reopens the sheet for the focused network. A walked-to network
 // header (Alt+Left / Alt+Right) wins over the controller's focused network, so
-// the sheet opens on the row the user is standing on. A network behind a bouncer
-// opens the bouncer's settings. It mirrors
+// the sheet opens on the row the user is standing on. It mirrors
 // `client/src/ui/shell`'s openConnectSheet.
 func (m *Model) openConnect() {
 	if m.conn == nil {
@@ -158,12 +162,12 @@ func (m *Model) openConnect() {
 		networkID = m.ctrl.FocusedNetworkID()
 	}
 	if networkID != "" {
-		m.conn.Select(m.ctrl.ProfileNetwork(networkID))
+		m.conn.Select(networkID)
 	}
 	m.connectOpen = true
 	m.sheet.tab = connectTabConnection
 	m.focusFirstStop()
-	m.sheet.armedRemove = false
+	m.sheet.armedRemove = ""
 	m.composer.Blur()
 	m.syncSheetField()
 }
@@ -171,28 +175,22 @@ func (m *Model) openConnect() {
 // closeConnect dismisses the sheet and returns focus to the composer.
 func (m *Model) closeConnect() {
 	m.connectOpen = false
-	m.sheet.armedRemove = false
+	m.sheet.armedRemove = ""
 	m.sheet.input.Blur()
 	_ = m.composer.Focus()
 }
 
 // connectStops builds the ordered focus walk for the current tab: the network
-// rail, Add network, the form fields, then the footer buttons.
+// rail, the form fields, then the footer buttons.
 func (m *Model) connectStops() []connectStop {
 	if m.conn == nil {
 		return nil
 	}
-	var stops []connectStop
-	for index := range m.conn.Networks() {
-		stops = append(stops, connectStop{kind: stopNetwork, index: index})
-	}
-	if m.conn.CanAdd() {
-		stops = append(stops, connectStop{kind: stopAddNetwork})
-	}
+	stops := m.railStops()
 	switch m.sheet.tab {
 	case connectTabConnection:
-		for index := 0; index < int(connectFieldCount); index++ {
-			stops = append(stops, connectStop{kind: stopField, index: index})
+		for _, field := range m.connectFields() {
+			stops = append(stops, connectStop{kind: stopField, index: int(field)})
 		}
 		for _, action := range m.footerActions() {
 			stops = append(stops, connectStop{kind: stopFooter, index: int(action)})
@@ -203,6 +201,52 @@ func (m *Model) connectStops() []connectStop {
 		}
 	}
 	return stops
+}
+
+// railStops is the network rail in the order it is drawn: each row, with an add
+// row after each bouncer's networks, then Add network. The add rows leave while
+// nothing can be added.
+func (m *Model) railStops() []connectStop {
+	var stops []connectStop
+	canAdd := m.conn.CanAdd()
+	bouncer := -1
+	closeBouncer := func() {
+		if bouncer >= 0 {
+			stops = append(stops, connectStop{kind: stopAddBouncerNetwork, index: bouncer})
+		}
+		bouncer = -1
+	}
+	for index, row := range m.conn.Networks() {
+		if !row.BehindBouncer {
+			closeBouncer()
+			if canAdd && m.conn.IsBouncer(row.NetworkID) {
+				bouncer = index
+			}
+		}
+		stops = append(stops, connectStop{kind: stopNetwork, index: index})
+	}
+	closeBouncer()
+	if canAdd {
+		stops = append(stops, connectStop{kind: stopAddNetwork})
+	}
+	return stops
+}
+
+// bouncerNetworkFields is the form of a bouncer's network: the bouncer keeps its
+// channels, and our login is the bouncer's own.
+var bouncerNetworkFields = []connectField{fieldName, fieldHost, fieldPort, fieldTLS, fieldNick,
+	fieldUsername, fieldRealname, fieldServerPassword}
+
+// connectFields is the Connection tab's form for the selected network, in order.
+func (m *Model) connectFields() []connectField {
+	if m.conn.Behind() != "" {
+		return bouncerNetworkFields
+	}
+	fields := make([]connectField, 0, connectFieldCount)
+	for field := connectField(0); field < connectFieldCount; field++ {
+		fields = append(fields, field)
+	}
+	return fields
 }
 
 // footerActions returns the footer buttons the draft currently offers.
@@ -275,7 +319,13 @@ func (m *Model) stopFocused(stop connectStop) bool {
 // loads the next field. The walk is read after the commit, which can add or
 // drop stops, so the step starts from where the focused stop now sits.
 func (m *Model) stepSheet(delta int) {
-	m.commitSheetField()
+	// A secret's field opens empty, so committing it here would clear a saved one.
+	// Typing has committed it already.
+	if stop, ok := m.focusedStop(); ok {
+		if _, isSecret := m.stopIsText(stop); !isSecret {
+			m.commitSheetField()
+		}
+	}
 	stops := m.connectStops()
 	if len(stops) == 0 {
 		return
@@ -333,6 +383,13 @@ func (m *Model) activateConnectStop() {
 			m.conn.Select(rows[stop.index].NetworkID)
 		}
 		m.stepSheet(1)
+	case stopAddBouncerNetwork:
+		rows := m.conn.Networks()
+		if stop.index < len(rows) && m.conn.AddToBouncer(rows[stop.index].NetworkID) {
+			m.sheet.tab = connectTabConnection
+			m.focusField(fieldName)
+		}
+		m.syncSheetField()
 	case stopAddNetwork:
 		m.addConnectNetwork()
 	case stopField:
@@ -354,8 +411,16 @@ func (m *Model) addConnectNetwork() {
 
 // activateFooter runs one footer button.
 func (m *Model) activateFooter(action footerAction) {
+	if action != footerRemove {
+		m.sheet.armedRemove = ""
+	}
 	switch action {
 	case footerRemove:
+		if m.conn.Behind() != "" {
+			// This removes it for every client of the bouncer, so it asks first.
+			m.armRemoveSelected()
+			return
+		}
 		m.conn.RemoveSelected()
 	case footerDiscard:
 		m.conn.Discard()
@@ -397,8 +462,16 @@ func isConnectApplyKey(key string, msg tea.KeyPressMsg) bool {
 
 // applyConnect is Ctrl+Enter: apply the selected network from any tab. It
 // dismisses the sheet only when a session was accepted, mirrors the stored
-// roster into the sidebar order, and opens that network's Status transcript.
+// roster into the sidebar order, and opens that network's Status transcript. For a
+// bouncer's network it asks the bouncer, and settleSheet dismisses the sheet once
+// the bouncer accepts.
 func (m *Model) applyConnect() {
+	if m.conn.Behind() != "" {
+		if m.conn.ApplyToBouncer() {
+			m.closeConnect()
+		}
+		return
+	}
 	if !m.conn.Apply() {
 		return
 	}
@@ -411,17 +484,51 @@ func (m *Model) applyConnect() {
 	})
 }
 
+// settleSheet catches the open sheet up with what a bouncer said: it closes after
+// an accepted Apply, and a network that left the rail hands its focus on.
+func (m *Model) settleSheet() {
+	if m.conn == nil {
+		return
+	}
+	request := m.conn.TakeSheetRequest()
+	if request == (connection.SheetRequest{}) || !m.connectVisible() {
+		return
+	}
+	if request.Close {
+		networkID := m.conn.SelectedNetworkID()
+		m.closeConnect()
+		m.switchSelection(func() {
+			m.ctrl.OpenStatus(networkID)
+		})
+		return
+	}
+	if request.FocusSelected {
+		m.focusSelectedNetwork()
+	}
+	m.clampSheetFocus()
+	m.syncSheetField()
+}
+
+// focusSelectedNetwork puts the focus on the selected network's rail row.
+func (m *Model) focusSelectedNetwork() {
+	for index, row := range m.conn.Networks() {
+		if row.Selected {
+			m.sheet.focus = connectStop{kind: stopNetwork, index: index}
+		}
+	}
+}
+
 // armRemoveSelected is Ctrl+Shift+Delete: the first press arms, the second
 // removes, matching the sheet's two-step remove.
 func (m *Model) armRemoveSelected() {
 	if !m.conn.CanRemove() {
 		return
 	}
-	if !m.sheet.armedRemove {
-		m.sheet.armedRemove = true
+	if id := m.conn.SelectedNetworkID(); m.sheet.armedRemove != id {
+		m.sheet.armedRemove = id
 		return
 	}
-	m.sheet.armedRemove = false
+	m.sheet.armedRemove = ""
 	m.conn.RemoveSelected()
 	m.clampSheetFocus()
 	m.syncSheetField()
@@ -559,6 +666,9 @@ func (m *Model) flipFocusedToggle() bool {
 	if !ok || !m.stopIsToggle(stop) {
 		return false
 	}
+	if m.sheet.tab == connectTabConnection && m.conn.BouncerWaiting() {
+		return true
+	}
 	if m.sheet.tab == connectTabPreferences {
 		switch prefField(stop.index) {
 		case prefReopen:
@@ -583,9 +693,28 @@ func (m *Model) flipFocusedToggle() bool {
 	return true
 }
 
+// updateSheetInput hands a key, a paste or a cursor blink to the focused text field
+// and commits what it changed. The form is locked while a bouncer works on the
+// draft.
+func (m *Model) updateSheetInput(msg tea.Msg) tea.Cmd {
+	if m.sheet.tab == connectTabConnection && m.conn.BouncerWaiting() {
+		return nil
+	}
+	before := m.sheet.input.Value()
+	var cmd tea.Cmd
+	m.sheet.input, cmd = m.sheet.input.Update(msg)
+	if m.sheet.input.Value() != before {
+		m.commitSheetField()
+	}
+	return cmd
+}
+
 // handleConnectKey folds one key while the sheet is on top. The sheet is modal:
 // no other chord reaches the columns behind it.
 func (m *Model) handleConnectKey(key string, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if key != "ctrl+shift+delete" && key != "enter" {
+		m.sheet.armedRemove = ""
+	}
 	switch key {
 	case "esc", "escape":
 		// First run cannot be dismissed; a stored profile lets Escape close.
@@ -626,10 +755,7 @@ func (m *Model) handleConnectKey(key string, msg tea.KeyPressMsg) (tea.Model, te
 	if ok {
 		isText, _ := m.stopIsText(stop)
 		if isText {
-			var cmd tea.Cmd
-			m.sheet.input, cmd = m.sheet.input.Update(msg)
-			m.commitSheetField()
-			return m, cmd
+			return m, m.updateSheetInput(msg)
 		}
 	}
 	return m, nil
@@ -682,39 +808,17 @@ func (m *Model) connectCardContent(inner int) connectCardContent {
 	content.headerRows = len(content.lines)
 
 	add(m.sectionHeader("NETWORKS", inner))
-	for index, row := range m.conn.Networks() {
-		stop := connectStop{kind: stopNetwork, index: index}
+	rows := m.conn.Networks()
+	for _, stop := range m.railStops() {
 		markFocus(stop)
-		marker := "  "
-		markerStyle := m.styles.SheetField
-		if row.Selected {
-			marker = "▸ "
-			markerStyle = m.styles.SheetRowFocused
-		}
-		style := m.styles.SheetRow
-		if m.stopFocused(stop) {
-			style = m.styles.SheetRowFocused.Background(m.styles.Colors.SurfaceRaised)
-		}
-		line := markerStyle.Render(marker) + style.Render(row.DisplayName)
-		if !row.Stored {
-			line += " " + m.styles.BadgeMuted.Render("new")
-		}
-		add(line)
-	}
-	if m.conn.CanAdd() {
-		markFocus(connectStop{kind: stopAddNetwork})
-		style := m.styles.SheetField
-		if m.stopFocused(connectStop{kind: stopAddNetwork}) {
-			style = m.styles.SheetRowFocused.Background(m.styles.Colors.SurfaceRaised)
-		}
-		add(style.Render("  + Add network"))
+		add(m.railLine(stop, rows))
 	}
 	add("")
 
 	if m.sheet.tab == connectTabConnection {
-		for index := 0; index < int(connectFieldCount); index++ {
-			markFocus(connectStop{kind: stopField, index: index})
-			add(m.connectFieldLine(connectField(index), inner))
+		for _, field := range m.connectFields() {
+			markFocus(connectStop{kind: stopField, index: int(field)})
+			add(m.connectFieldLine(field, inner))
 		}
 	} else {
 		for index, line := range m.preferencesLines() {
@@ -724,13 +828,20 @@ func (m *Model) connectCardContent(inner int) connectCardContent {
 	}
 
 	// The persistence and credential sentences render beside the validation
-	// problem, muted, on both tabs. IrcConnection carries the same two
-	// sentences to the Qt sheet; an empty value renders nothing.
-	if status := m.conn.PersistenceStatus(); status != "" {
-		add(m.styles.MutedLine.Render(status))
+	// problem, muted, on both tabs, with where a bouncer's network stands and what
+	// became of the last change to it. An empty value renders nothing.
+	for _, status := range []string{m.conn.BouncerState(), m.conn.PersistenceStatus(),
+		m.conn.CredentialStatus()} {
+		if status != "" {
+			add(m.styles.MutedLine.Render(status))
+		}
 	}
-	if status := m.conn.CredentialStatus(); status != "" {
-		add(m.styles.MutedLine.Render(status))
+	if notice := m.conn.BouncerNotice(); notice != "" {
+		style := m.styles.StatusErr
+		if m.conn.BouncerWaiting() {
+			style = m.styles.MutedLine
+		}
+		add(style.Render(notice))
 	}
 
 	// The validation problem is the first pinned footer row, so a scrolled
@@ -750,6 +861,40 @@ func (m *Model) connectCardContent(inner int) connectCardContent {
 		content.footerRows = 2
 	}
 	return content
+}
+
+// railLine renders one stop of the network rail. A bouncer's networks and the row
+// that adds one are indented under it.
+func (m *Model) railLine(stop connectStop, rows []connection.NetworkRow) string {
+	focused := m.stopFocused(stop)
+	style := m.styles.SheetField
+	if stop.kind == stopNetwork {
+		style = m.styles.SheetRow
+	}
+	if focused {
+		style = m.styles.SheetRowFocused.Background(m.styles.Colors.SurfaceRaised)
+	}
+	switch stop.kind {
+	case stopAddBouncerNetwork:
+		return style.Render("    + Add to " + rows[stop.index].DisplayName)
+	case stopAddNetwork:
+		return style.Render("  + Add network")
+	}
+	row := rows[stop.index]
+	marker := "  "
+	markerStyle := m.styles.SheetField
+	if row.Selected {
+		marker = "▸ "
+		markerStyle = m.styles.SheetRowFocused
+	}
+	if row.BehindBouncer {
+		marker = "  " + marker
+	}
+	line := markerStyle.Render(marker) + style.Render(row.DisplayName)
+	if !row.Stored {
+		line += " " + m.styles.BadgeMuted.Render("new")
+	}
+	return line
 }
 
 // footerFocused reports whether any footer action holds the sheet focus, so the
@@ -903,8 +1048,11 @@ func (m *Model) connectFooterLine() string {
 	parts := make([]string, 0, len(actions))
 	for _, action := range actions {
 		label := footerLabels[action]
+		if action == footerRemove && m.sheet.armedRemove == m.conn.SelectedNetworkID() {
+			label = "Remove " + m.conn.DisplayName() + "?"
+		}
 		style := m.styles.SheetButton
-		muted := action == footerApply && m.conn.Problem() != ""
+		muted := action == footerApply && (m.conn.Problem() != "" || m.conn.BouncerWaiting())
 		if muted {
 			style = m.styles.SheetButtonMuted
 		}

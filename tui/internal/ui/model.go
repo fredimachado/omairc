@@ -602,6 +602,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			!slices.Contains(m.sidebarNetworkIDs(), m.sidebarNetworkFocusID) {
 			m.sidebarNetworkFocusID = ""
 		}
+		m.settleSheet()
 		// A controller-driven selection, including the autojoin that claims
 		// the first channel, does not pass through switchSelection. Move the
 		// composer onto that conversation before the next keystroke.
@@ -717,9 +718,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if m.connectVisible() {
-		var cmd tea.Cmd
-		m.sheet.input, cmd = m.sheet.input.Update(msg)
-		return m, cmd
+		return m, m.updateSheetInput(msg)
 	}
 	if m.overlaysVisible() {
 		return m, m.overlayInputUpdate(msg)

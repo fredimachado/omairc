@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fredimachado/omairc/tui/internal/irc"
 )
@@ -332,4 +333,128 @@ func TestTheListingIsRequestedOnlyWhenTheServerWillNotSendIt(t *testing.T) {
 	fixture = newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps[:2]...)
 	fixture.inject(welcome)
 	assertAsks(fixture, 0, "a bound connection does not manage the login")
+}
+
+// newBouncerControl is a registered control connection that has the list.
+func newBouncerControl(t *testing.T, caps ...string) *sessionFixture {
+	t.Helper()
+	fixture := newNegotiatedBouncer(t, bouncerLoginConfig(""), caps...)
+	fixture.inject(":soju 001 omairc :Welcome\r\n")
+	fixture.inject(bouncerListing)
+	return fixture
+}
+
+// addBouncerEdit adds a network called name, with the server password "hunter; 2".
+func addBouncerEdit(name string) irc.BouncerEdit {
+	password := "hunter; 2"
+	return irc.BouncerEdit{Subcommand: irc.BouncerAdd, Attributes: irc.BouncerAttributesBetween(nil,
+		irc.BouncerNetwork{Name: name, Host: "irc.ergo.chat"}, &password)}
+}
+
+func sendBouncerEdit(t *testing.T, fixture *sessionFixture, edit irc.BouncerEdit, want string) {
+	t.Helper()
+	if got := fixture.session.EditBouncer(edit); got != want {
+		t.Fatalf("EditBouncer() = %q, want %q", got, want)
+	}
+}
+
+func assertLastBouncerAnswer(t *testing.T, fixture *sessionFixture, count int, want string) {
+	t.Helper()
+	got := fixture.handler.bouncerAnswers
+	if len(got) != count || count > 0 && got[count-1] != want {
+		t.Fatalf("answers = %q, want %d ending with %q", got, count, want)
+	}
+}
+
+func TestAnEditGoesOutAndEndsWithTheBouncersAnswer(t *testing.T) {
+	fixture := newBouncerControl(t, bothBouncerCaps...)
+	rename := irc.BouncerAttributesBetween(&irc.BouncerNetwork{}, irc.BouncerNetwork{Name: "Libera Chat"}, nil)
+	for index, test := range []struct {
+		edit               irc.BouncerEdit
+		sent, answer, want string
+	}{
+		{addBouncerEdit("Ergo"), `ADDNETWORK host=irc.ergo.chat;port=6697;tls=1;name=Ergo;pass=hunter\:\s2`, "ADDNETWORK 44", "44|"},
+		{irc.BouncerEdit{Subcommand: irc.BouncerChange, NetID: "42", Attributes: rename},
+			`CHANGENETWORK 42 name=Libera\sChat`, "CHANGENETWORK 42", "42|"},
+		{irc.BouncerEdit{Subcommand: irc.BouncerDelete, NetID: "42"}, "DELNETWORK 42", "DELNETWORK 42", "42|"},
+	} {
+		sendBouncerEdit(t, fixture, test.edit, "")
+		if frames := fixture.frames(); frames[len(frames)-1] != "BOUNCER "+test.sent+"\r\n" {
+			t.Fatalf("sent %q, want %q", frames[len(frames)-1], test.sent)
+		}
+		sendBouncerEdit(t, fixture, addBouncerEdit("Other"), EditBusyMessage)
+		// A pushed change is no answer.
+		fixture.inject(":soju BOUNCER NETWORK 43 state=connected\r\n")
+		if got := fixture.handler.bouncerAnswers; len(got) != index {
+			t.Fatalf("answers = %q", got)
+		}
+		fixture.inject(":soju BOUNCER " + test.answer + "\r\n")
+		assertLastBouncerAnswer(t, fixture, index+1, test.want)
+	}
+	if fixture.wrote("BOUNCER LISTNETWORKS\r\n") {
+		t.Fatal("asked for the list although the server pushes its changes")
+	}
+}
+
+func TestARefusedEditSaysWhyAndNeverShowsThePassword(t *testing.T) {
+	fixture := newBouncerControl(t, bothBouncerCaps...)
+	for index, test := range [][2]string{
+		{"UNKNOWN_ERROR ADDNETWORK :Failed to create network: name taken", "Failed to create network: name taken"},
+		{"NEED_ATTRIBUTE ADDNETWORK host :Missing host", "Missing host"},
+		{"UNKNOWN_ERROR ADDNETWORK :Bad value hunter; 2", EditRefusedMessage},
+		{`INVALID_ATTRIBUTE ADDNETWORK pass hunter\:\s2 :No`, EditRefusedMessage},
+	} {
+		sendBouncerEdit(t, fixture, addBouncerEdit("Ergo"), "")
+		fixture.inject(":soju FAIL BOUNCER INVALID_NETID DELNETWORK 9 :Not this one\r\n")
+		if got := fixture.handler.bouncerAnswers; len(got) != index {
+			t.Fatalf("answers = %q", got)
+		}
+		fixture.inject(":soju FAIL BOUNCER " + test[0] + "\r\n")
+		assertLastBouncerAnswer(t, fixture, index+1, "|"+test[1])
+	}
+	for _, entry := range fixture.handler.status {
+		if strings.Contains(entry.Label(), "hunter") {
+			t.Errorf("Status shows %q", entry.Label())
+		}
+	}
+}
+
+func TestAnEditEndsWhenTheBouncerGoesQuietOrAway(t *testing.T) {
+	fixture := newBouncerControl(t, bothBouncerCaps...)
+	sendBouncerEdit(t, fixture, addBouncerEdit("Ergo"), "")
+	fixture.clock.Advance(45000 * time.Millisecond)
+	assertLastBouncerAnswer(t, fixture, 1, "|"+EditUnansweredMessage)
+	// A late answer is for nothing.
+	fixture.inject(":soju BOUNCER ADDNETWORK 44\r\n")
+	assertLastBouncerAnswer(t, fixture, 1, "|"+EditUnansweredMessage)
+
+	sendBouncerEdit(t, fixture, addBouncerEdit("Ergo"), "")
+	fixture.transport.RemoteClose()
+	assertLastBouncerAnswer(t, fixture, 2, "|"+EditCutOffMessage)
+}
+
+func TestOnlyAConnectedControlConnectionTakesAnEdit(t *testing.T) {
+	bound := newNegotiatedBouncer(t, bouncerLoginConfig("42"), bothBouncerCaps...)
+	bound.inject(":soju 001 omairc :Welcome\r\n")
+	early := newNegotiatedBouncer(t, bouncerLoginConfig(""), bothBouncerCaps...)
+	plain := newBouncerControl(t, "batch")
+	for _, fixture := range []*sessionFixture{bound, early, plain} {
+		sendBouncerEdit(t, fixture, addBouncerEdit("Ergo"), EditUnavailableMessage)
+		if countFrames(fixture, "ADDNETWORK") != 0 {
+			t.Fatalf("frames = %q", fixture.frames())
+		}
+	}
+	fixture := newBouncerControl(t, bothBouncerCaps...)
+	sendBouncerEdit(t, fixture, addBouncerEdit(strings.Repeat("x", 600)), EditTooLongMessage)
+	assertLastBouncerAnswer(t, fixture, 0, "")
+}
+
+func TestAServerThatPushesNothingIsAskedForTheListAfterAnEdit(t *testing.T) {
+	fixture := newBouncerControl(t, "batch", "soju.im/bouncer-networks")
+	before := countFrames(fixture, "LISTNETWORKS")
+	sendBouncerEdit(t, fixture, addBouncerEdit("Ergo"), "")
+	fixture.inject(":soju BOUNCER ADDNETWORK 44\r\n")
+	if got := countFrames(fixture, "LISTNETWORKS"); got != before+1 {
+		t.Fatalf("%d requests, want %d", got, before+1)
+	}
 }

@@ -13,16 +13,16 @@ use crate::util::testdir::TempDir;
 
 use super::persistence::{disk, launch, libera, save, Loopbacks};
 
-const SOJU: &str = "network-1";
-const LIBERA: &str = "network-1.42";
+pub(super) const SOJU: &str = "network-1";
+pub(super) const LIBERA: &str = "network-1.42";
 const OFTC: &str = "network-1.43";
 
-const BOTH: [&str; 2] = [
+pub(super) const BOTH: [&str; 2] = [
     "42 name=Libera;host=irc.libera.chat;state=connected",
     "43 name=OFTC;state=connected",
 ];
 
-fn soju() -> Profile {
+pub(super) fn soju() -> Profile {
     Profile {
         name: "Soju".to_owned(),
         host: "soju.example".to_owned(),
@@ -33,15 +33,15 @@ fn soju() -> Profile {
     }
 }
 
-struct Bouncer {
-    controller: Controller,
+pub(super) struct Bouncer {
+    pub(super) controller: Controller,
     wires: Loopbacks,
-    dir: TempDir,
+    pub(super) dir: TempDir,
 }
 
 impl Bouncer {
     /// A saved bouncer profile whose control connection is up and listed `networks`.
-    fn listed(networks: &[&str]) -> Self {
+    pub(super) fn listed(networks: &[&str]) -> Self {
         let dir = TempDir::new("bouncer-networks");
         let wires = Loopbacks::default();
         let mut controller = launch(&disk(&dir), Box::new(wires.clone()));
@@ -57,13 +57,13 @@ impl Bouncer {
         bouncer
     }
 
-    fn inject(&mut self, network_id: &str, lines: &str) {
+    pub(super) fn inject(&mut self, network_id: &str, lines: &str) {
         self.wires.get(network_id).inject_bytes(lines.as_bytes());
         self.controller.pump();
     }
 
     /// Completes the login of one connection, bound to `net_id` unless that is empty.
-    fn register(&mut self, network_id: &str, net_id: &str) {
+    pub(super) fn register(&mut self, network_id: &str, net_id: &str) {
         self.wires.get(network_id).complete_connect();
         self.inject(
             network_id,
@@ -83,7 +83,7 @@ impl Bouncer {
     }
 
     /// The control connection's full listing.
-    fn list(&mut self, networks: &[&str]) {
+    pub(super) fn list(&mut self, networks: &[&str]) {
         let mut lines = ":soju BATCH +1 soju.im/bouncer-networks\r\n".to_owned();
         for network in networks {
             lines += &format!("@batch=1 :soju BOUNCER NETWORK {network}\r\n");
@@ -92,7 +92,7 @@ impl Bouncer {
         self.inject(SOJU, &lines);
     }
 
-    fn written(&self, network_id: &str) -> Vec<String> {
+    pub(super) fn written(&self, network_id: &str) -> Vec<String> {
         self.wires
             .get(network_id)
             .written_frames()

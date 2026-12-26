@@ -63,13 +63,14 @@ impl Core {
 
     /// Dispatches one inbound message (`handleMessageLocked`). The order is the
     /// Go order, which the tests pin.
-    pub(crate) fn handle_message(&mut self, message: IrcMessage) {
+    pub(crate) fn handle_message(&mut self, mut message: IrcMessage) {
         if let Some(filter) = &self.ignore_filter {
             if filter(&message, &self.config.network_id, &self.nickname) {
                 return;
             }
         }
 
+        self.hide_refused_password(&mut message);
         let command = message.command.clone();
         // With invite-notify an INVITE can name someone else. Only one to us is a
         // pending invite, or a bare `/join` would follow another user's invite.
@@ -245,6 +246,7 @@ impl Core {
         if command == "FAIL" {
             self.handle_chat_history_fail(&message);
             self.handle_read_marker_fail(&message);
+            self.handle_bouncer_fail(&message);
         }
         if command == "366" && message.params.len() >= 2 {
             self.probe_channel_away(&message.text_param(1));

@@ -169,6 +169,11 @@ pub enum SessionEvent {
         network_id: String,
         networks: Vec<BouncerNetwork>,
     },
+    /// The bouncer answered `Session::edit_bouncer`: the network's id, or why the change failed.
+    BouncerEditFinished {
+        network_id: String,
+        outcome: Result<String, String>,
+    },
     /// A MARKREAD or READ line. `marker` is `None` for `*` or a bare target.
     ReadMarkerReceived {
         network_id: String,

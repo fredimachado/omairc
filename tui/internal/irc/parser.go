@@ -110,6 +110,11 @@ func uppercaseASCII(text string) string {
 	return string(result)
 }
 
+// tagValueEscaper writes the message-tag encoding unescapeTagValue reads.
+var tagValueEscaper = strings.NewReplacer(";", `\:`, " ", `\s`, `\`, `\\`, "\r", `\r`, "\n", `\n`)
+
+func escapeTagValue(value string) string { return tagValueEscaper.Replace(value) }
+
 func unescapeTagValue(value string) string {
 	result := make([]byte, 0, len(value))
 	for index := 0; index < len(value); index++ {

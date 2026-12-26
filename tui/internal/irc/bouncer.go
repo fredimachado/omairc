@@ -50,6 +50,22 @@ type BouncerNetwork struct {
 	Error string
 }
 
+// UsesTLS reports whether the bouncer connects to the network over TLS. It does
+// when it does not say.
+func (n BouncerNetwork) UsesTLS() bool { return n.TLS == nil || *n.TLS }
+
+// ConnectsToPort is the port the bouncer connects to. One it does not say follows
+// from TLS.
+func (n BouncerNetwork) ConnectsToPort() uint16 {
+	switch {
+	case n.Port != 0:
+		return n.Port
+	case n.UsesTLS():
+		return 6697
+	}
+	return 6667
+}
+
 // set applies one attribute. An empty value clears it, and an unknown name is
 // ignored.
 func (n *BouncerNetwork) set(name, value string) {
@@ -164,6 +180,105 @@ func bouncerAttributeText(raw string) string {
 		}
 		return mark
 	}, WireText([]byte(unescapeTagValue(raw))))
+}
+
+// BouncerAttributes is what one ADDNETWORK or CHANGENETWORK sends.
+type BouncerAttributes struct {
+	values [][2]string
+	// Password is the network's new server password. Empty clears it, and nil
+	// leaves it alone.
+	Password *string
+}
+
+// BouncerAttributesBetween is what turns the network before into after, or what
+// adds after when before is nil. Only what differs is sent, so a nick the bouncer
+// filled in by itself is not pinned. Host, port and TLS go together: a port left
+// out follows from TLS. An empty value clears an attribute.
+func BouncerAttributesBetween(before *BouncerNetwork, after BouncerNetwork, password *string) BouncerAttributes {
+	attributes := BouncerAttributes{Password: password}
+	old := BouncerNetwork{}
+	if before != nil {
+		old = *before
+	}
+	if before == nil || old.Host != after.Host || old.UsesTLS() != after.UsesTLS() ||
+		old.ConnectsToPort() != after.ConnectsToPort() {
+		tls := "0"
+		if after.UsesTLS() {
+			tls = "1"
+		}
+		attributes.values = append(attributes.values, [2]string{"host", after.Host},
+			[2]string{"port", strconv.Itoa(int(after.ConnectsToPort()))}, [2]string{"tls", tls})
+	}
+	for _, attribute := range [][3]string{
+		{"name", old.Name, after.Name},
+		{"nickname", old.Nickname, after.Nickname},
+		{"username", old.Username, after.Username},
+		{"realname", old.Realname, after.Realname},
+	} {
+		if attribute[1] != attribute[2] {
+			attributes.values = append(attributes.values, [2]string{attribute[0], attribute[2]})
+		}
+	}
+	return attributes
+}
+
+// Empty reports whether there is nothing to send.
+func (a BouncerAttributes) Empty() bool { return len(a.values) == 0 && a.Password == nil }
+
+// encoded is the attributes as they go on the wire, in the message-tag encoding.
+func (a BouncerAttributes) encoded() string {
+	parts := make([]string, 0, len(a.values)+1)
+	for _, value := range a.values {
+		parts = append(parts, value[0]+"="+escapeTagValue(value[1]))
+	}
+	if a.Password != nil {
+		parts = append(parts, "pass="+escapeTagValue(*a.Password))
+	}
+	return strings.Join(parts, ";")
+}
+
+// The subcommands that change the login's networks.
+const (
+	BouncerAdd    = "ADDNETWORK"
+	BouncerChange = "CHANGENETWORK"
+	BouncerDelete = "DELNETWORK"
+)
+
+// BouncerEdit is a change to the login's networks. The bouncer answers with the
+// same subcommand and the network's id, or with a BouncerFailure.
+type BouncerEdit struct {
+	// Subcommand is BouncerAdd, BouncerChange or BouncerDelete.
+	Subcommand string
+	// NetID is the network the change is for. Empty for a new one, whose id the
+	// bouncer picks.
+	NetID      string
+	Attributes BouncerAttributes
+}
+
+// IsAnsweredBy reports whether message is the bouncer's answer that the change is
+// done.
+func (e BouncerEdit) IsAnsweredBy(message Message) bool {
+	if message.Command != "BOUNCER" || len(message.Params) < 2 ||
+		!strings.EqualFold(message.Params[0], e.Subcommand) {
+		return false
+	}
+	netID := WireText([]byte(message.Params[1]))
+	return netID != "" && (e.NetID == "" || netID == e.NetID)
+}
+
+// RepeatsPassword reports whether message repeats the password the change
+// carries, as typed or as it was sent.
+func (e BouncerEdit) RepeatsPassword(message Message) bool {
+	if e.Attributes.Password == nil || *e.Attributes.Password == "" {
+		return false
+	}
+	typed := *e.Attributes.Password
+	for _, param := range message.Params {
+		if strings.Contains(param, typed) || strings.Contains(param, escapeTagValue(typed)) {
+			return true
+		}
+	}
+	return false
 }
 
 // BouncerFailure is a refused BOUNCER command:

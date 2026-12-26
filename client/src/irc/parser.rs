@@ -171,8 +171,7 @@ pub(super) fn unescape_tag_value(value: &[u8]) -> Vec<u8> {
     result
 }
 
-#[cfg(test)]
-fn escape_tag_value(value: &[u8]) -> Vec<u8> {
+pub(super) fn escape_tag_value(value: &[u8]) -> Vec<u8> {
     let mut escaped = Vec::with_capacity(value.len());
     for &byte in value {
         match byte {

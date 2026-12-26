@@ -155,6 +155,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 				conn.SyncBouncerNetworks(networkID, networks)
 			}
 		}
+		c.OnBouncerEditFinished = func(networkID, netID, reason string) {
+			if conn != nil {
+				conn.FinishBouncerEdit(networkID, netID, reason)
+			}
+		}
 	}
 
 	// Controller and connection callbacks fire both from the Bubble Tea

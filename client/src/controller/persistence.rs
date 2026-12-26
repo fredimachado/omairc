@@ -221,6 +221,15 @@ impl Controller {
             self.store_secret(stored.as_ref(), &profile, PURPOSE_PASSWORD, edits.password);
         let nickserv =
             self.store_secret(stored.as_ref(), &profile, PURPOSE_NICKSERV, edits.nickserv);
+        if let Some(stored) = &stored {
+            // Another login has other networks.
+            if stored.host.trim() != profile.host.trim()
+                || stored.sasl_account() != profile.sasl_account()
+            {
+                self.delete_bouncer_passwords(stored);
+                profile.bouncer_secrets.clear();
+            }
+        }
         profile.secret_saved = saved_flag(&password, was_saved);
         profile.nickserv_saved = saved_flag(&nickserv, was_nickserv_saved);
         let status = self.profile_store.save(&profile);
@@ -878,6 +887,7 @@ fn profile_for_credential_key(key: &CredentialKey) -> Profile {
         autojoin_keys: BTreeMap::new(),
         icon_color: None,
         avatar_url: String::new(),
+        bouncer_secrets: Vec::new(),
     }
 }
 

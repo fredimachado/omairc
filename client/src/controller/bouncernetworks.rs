@@ -126,6 +126,7 @@ impl Controller {
             return;
         }
         let restart = self.bouncer_restarts.remove(parent);
+        self.keep_bouncer_passwords(parent, &networks);
         let children: Vec<BouncerChild> = networks
             .into_iter()
             .map(|network| BouncerChild {
