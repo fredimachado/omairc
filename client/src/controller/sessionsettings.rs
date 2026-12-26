@@ -10,8 +10,9 @@ use super::persistence::AppliedSession;
 
 impl Controller {
     /// What Apply compares to decide whether a running session can be kept. The name, the
-    /// icon colour and Connect automatically on startup are left out: the session does not
-    /// use them (the sidebar names a network from its profile), so changing them saves
+    /// icon colour, Connect automatically on startup and the list of bouncer networks with a
+    /// saved password are left out: the session does not use them (the sidebar names a network
+    /// from its profile), so changing them saves
     /// without reconnecting. A network behind a bouncer does not use the profile's channels or
     /// avatar either.
     pub(super) fn applied_session_for(&self, network_id: &str, profile: &Profile) -> AppliedSession {
@@ -19,6 +20,7 @@ impl Controller {
             name: String::new(),
             icon_color: None,
             connect_on_startup: false,
+            bouncer_secrets: Vec::new(),
             ..profile.clone()
         };
         if network_id != profile.network_id {

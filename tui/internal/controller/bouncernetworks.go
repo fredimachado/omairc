@@ -194,11 +194,8 @@ func (c *Controller) SetBouncerNetworks(parent string, networks []irc.BouncerNet
 			added = append(added, child.networkID)
 		}
 	}
-	if len(children) == 0 {
-		delete(c.bouncers, parent)
-	} else {
-		c.bouncers[parent] = children
-	}
+	// A bouncer without networks is still one: networks can be added to it.
+	c.bouncers[parent] = children
 	for _, id := range before {
 		if !c.isBouncerChild(id) {
 			gone = append(gone, id)
@@ -207,6 +204,55 @@ func (c *Controller) SetBouncerNetworks(parent string, networks []irc.BouncerNet
 	c.Publish(irc.ViewNotify{Conversations: true})
 	c.notifyStatusChanged()
 	return added, gone
+}
+
+// DropBouncer drops the whole list behind parent, which stops being a bouncer as
+// far as anyone knows. It returns the ids that are gone, for the caller to forget.
+func (c *Controller) DropBouncer(parent string) (gone []string) {
+	if !c.IsBouncer(parent) {
+		return nil
+	}
+	_, gone = c.SetBouncerNetworks(parent, nil)
+	delete(c.bouncers, parent)
+	return gone
+}
+
+// IsBouncer reports whether the saved profile networkID listed its networks.
+func (c *Controller) IsBouncer(networkID string) bool {
+	_, ok := c.bouncers[networkID]
+	return ok
+}
+
+// BouncerNetworkState is where the bouncer's own connection to a network stands,
+// in words. It is "" when the bouncer does not say.
+func (c *Controller) BouncerNetworkState(networkID string) string {
+	if _, child, ok := c.bouncerChildOf(networkID); ok && child.network.State == irc.BouncerNetworkConnected {
+		return "Connected"
+	}
+	return c.bouncerProblem(networkID)
+}
+
+// EditBouncer sends a change to the networks behind parent. The answer comes
+// through OnBouncerEditFinished. A returned sentence says why nothing was sent.
+func (c *Controller) EditBouncer(parent string, edit irc.BouncerEdit) string {
+	s := c.manager.Find(parent)
+	if s == nil {
+		return session.EditUnavailableMessage
+	}
+	return s.EditBouncer(edit)
+}
+
+// BouncerNetworkID is the network id of netID behind the profile parent.
+func BouncerNetworkID(parent, netID string) string { return childNetworkID(parent, netID) }
+
+// BouncerEditFinished hands the bouncer's answer to the connection roster.
+func (c *Controller) BouncerEditFinished(networkID, netID, reason string) {
+	c.lock()
+	defer c.unlock()
+	if c.OnBouncerEditFinished != nil {
+		c.OnBouncerEditFinished(networkID, netID, reason)
+	}
+	c.notifyStatusChanged()
 }
 
 // ForgetBouncerNetwork drops one network its bouncer no longer has: its session

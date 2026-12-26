@@ -9,6 +9,7 @@
 //! never the rejected text, so a password cannot leak through an error. The
 //! Status recorder masks the built line later with `secretpolicy`.
 
+use super::bouncer::BouncerEdit;
 use super::message::IrcError;
 use super::parser::contains_forbidden;
 use super::serverfeatures::IrcServerFeatures;
@@ -180,6 +181,24 @@ pub fn bouncer_bind(net_id: &str, features: &IrcServerFeatures) -> Result<String
         return Err(IrcError::InvalidField);
     }
     line(&format!("BOUNCER BIND {net_id}"), features)
+}
+
+/// Builds the line that adds, changes or removes one of the bouncer's networks. The
+/// attributes are encoded, so they hold no space and stay one parameter.
+pub fn bouncer_edit(edit: &BouncerEdit, features: &IrcServerFeatures) -> Result<String, IrcError> {
+    let net_id = edit.net_id();
+    if !matches!(edit, BouncerEdit::Add(_)) && !is_single_field(net_id) {
+        return Err(IrcError::InvalidField);
+    }
+    let subcommand = edit.subcommand();
+    let command = match edit {
+        BouncerEdit::Add(attributes) => format!("BOUNCER {subcommand} {}", attributes.encoded()),
+        BouncerEdit::Change { attributes, .. } => {
+            format!("BOUNCER {subcommand} {net_id} {}", attributes.encoded())
+        }
+        BouncerEdit::Delete { .. } => format!("BOUNCER {subcommand} {net_id}"),
+    };
+    line(&command, features)
 }
 
 /// Builds the USER line with the fixed `<user> 8 *:<realname>` shape.

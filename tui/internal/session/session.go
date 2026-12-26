@@ -150,6 +150,9 @@ type Handler interface {
 	// offers, from a connection bound to none of them. It is sent for a full
 	// listing and for every later change, never because a connection ended.
 	BouncerNetworksChanged(networkID string, networks []irc.BouncerNetwork)
+	// BouncerEditFinished reports how a change sent with EditBouncer ended:
+	// netID is the changed network, or reason says why nothing changed.
+	BouncerEditFinished(networkID, netID, reason string)
 }
 
 // ReachabilitySource reports when the host's network becomes reachable again
@@ -296,6 +299,9 @@ type Session struct {
 	bouncerListed bool
 	// bouncerBound is whether this connection sent BOUNCER BIND.
 	bouncerBound bool
+	// bouncerEdit is the change to the login's networks that waits for the
+	// bouncer's answer.
+	bouncerEdit *irc.BouncerEdit
 
 	typing typingPublisher
 
@@ -350,6 +356,7 @@ type Session struct {
 	registrationTimer Timer
 	pingTimer         Timer
 	labelTimer        Timer
+	bouncerEditTimer  Timer
 
 	// deferred holds work to run after the mutex is released. Guarded by mu.
 	deferred []sessionAction
@@ -1331,6 +1338,8 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 		return
 	}
 
+	message = s.withoutRefusedPasswordLocked(message)
+
 	// With invite-notify an INVITE can name someone else. Only one to us is a
 	// pending invite, or a bare /join would follow another user's invite.
 	if message.Command == "INVITE" && len(message.Params) >= 2 &&
@@ -1524,6 +1533,7 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 	if message.Command == "FAIL" {
 		s.handleChatHistoryFailLocked(message)
 		s.handleReadMarkerFailLocked(message)
+		s.handleBouncerFailLocked(message)
 	}
 	if message.Command == "366" && len(message.Params) >= 2 {
 		s.probeChannelAwayLocked(parameter(message, 1))
@@ -1573,6 +1583,7 @@ func (s *Session) setStateLocked(state SessionState) {
 	}
 	if s.sessionState == StateRegistered && state != StateRegistered {
 		s.pendingInvite = nil
+		s.finishBouncerEditLocked("", EditCutOffMessage)
 	}
 	s.sessionState = state
 	s.emit(func(handler Handler) { handler.StateChanged(s.config.NetworkID, state) })

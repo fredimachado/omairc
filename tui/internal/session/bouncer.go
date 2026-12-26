@@ -11,6 +11,22 @@ import (
 // bound to its bouncer network.
 const BindUnavailableMessage = "The bouncer did not offer its networks"
 
+// Why a change to the bouncer's networks did not go through, as the Connect sheet
+// says it.
+const (
+	EditUnavailableMessage = "Connect to the bouncer to change its networks"
+	EditBusyMessage        = "The bouncer has not answered the last change yet"
+	EditTooLongMessage     = "These settings are too long to send"
+	EditUnsendableMessage  = "These settings cannot be sent"
+	EditUnansweredMessage  = "The bouncer did not answer"
+	EditCutOffMessage      = "The connection to the bouncer was lost"
+	EditRefusedMessage     = "The bouncer refused the change"
+)
+
+// hiddenDescription is what a refusal that repeats the password shows in place of
+// its description.
+const hiddenDescription = "***"
+
 // soju.im/bouncer-networks on one connection: binding to a network, the listing
 // batch, the changes the server pushes, and the Status lines soju leaves to the client. It mirrors
 // `client/src/session/bouncer.rs`.
@@ -40,6 +56,14 @@ func (s *Session) handleBouncerLocked(message irc.Message) {
 	if !s.bouncerEnabledLocked() {
 		return
 	}
+	if s.bouncerEdit != nil && s.bouncerEdit.IsAnsweredBy(message) {
+		s.finishBouncerEditLocked(parameter(message, 1), "")
+		// A server that does not push changes has to be asked for the new list.
+		if !s.capabilities.Enabled().Contains(irc.CapabilityBouncerNetworksNotify) {
+			s.sendCommandLocked("BOUNCER LISTNETWORKS", "")
+		}
+		return
+	}
 	before, known := s.boundNetworkLocked()
 	table := s.bouncerNetworks.Networks()
 	s.bouncerNetworks.Apply(message)
@@ -63,6 +87,77 @@ func (s *Session) takeBouncerListingLocked(networks irc.BouncerNetworks) {
 func (s *Session) forgetBouncerNetworksLocked() {
 	s.bouncerNetworks = irc.BouncerNetworks{}
 	s.bouncerListed = false
+	s.finishBouncerEditLocked("", EditCutOffMessage)
+}
+
+// EditBouncer sends a change to the login's networks, on the connection that is
+// bound to none of them. One change runs at a time, and its end is a
+// BouncerEditFinished. A returned sentence says why nothing was sent.
+func (s *Session) EditBouncer(edit irc.BouncerEdit) (reason string) {
+	s.locked(func() { reason = s.editBouncerLocked(edit) })
+	return reason
+}
+
+func (s *Session) editBouncerLocked(edit irc.BouncerEdit) string {
+	if s.sessionState != StateRegistered || !s.isBouncerControlLocked() || !s.bouncerEnabledLocked() {
+		return EditUnavailableMessage
+	}
+	if s.bouncerEdit != nil {
+		return EditBusyMessage
+	}
+	line, err := irc.BouncerEditLine(edit)
+	switch {
+	case err == irc.ErrorTooManyBytes:
+		return EditTooLongMessage
+	case err != nil:
+		return EditUnsendableMessage
+	}
+	s.sendLineLocked([]byte(line))
+	s.bouncerEdit = &edit
+	s.armTimer(&s.bouncerEditTimer, s.config.LabeledResponseTimeoutMs, func() {
+		s.finishBouncerEditLocked("", EditUnansweredMessage)
+	})
+	return ""
+}
+
+// finishBouncerEditLocked ends the change that is running, if one is: with the
+// network's id, or with why it failed.
+func (s *Session) finishBouncerEditLocked(netID, reason string) {
+	if s.bouncerEdit == nil {
+		return
+	}
+	s.bouncerEdit = nil
+	s.cancelTimer(&s.bouncerEditTimer)
+	networkID := s.config.NetworkID
+	s.emit(func(handler Handler) { handler.BouncerEditFinished(networkID, netID, reason) })
+}
+
+// withoutRefusedPasswordLocked hides the description of a refusal that repeats the
+// password just sent. This runs before the line goes anywhere, since Status keeps
+// it.
+func (s *Session) withoutRefusedPasswordLocked(message irc.Message) irc.Message {
+	if message.Command == "FAIL" && s.bouncerEdit != nil && s.bouncerEdit.RepeatsPassword(message) {
+		message.Params = append(slices.Clone(message.Params[:min(3, len(message.Params))]), hiddenDescription)
+	}
+	return message
+}
+
+// handleBouncerFailLocked ends the running change when the server refused it. soju
+// leaves the subcommand out of some refusals, and nothing else is running that
+// they could be for.
+func (s *Session) handleBouncerFailLocked(message irc.Message) {
+	if s.bouncerEdit == nil {
+		return
+	}
+	failure, ok := irc.ParseBouncerFailure(message)
+	if !ok || failure.Subcommand != "" && failure.Subcommand != s.bouncerEdit.Subcommand {
+		return
+	}
+	reason := serverSentenceOr(message, s.channelTypes, EditRefusedMessage)
+	if reason == hiddenDescription {
+		reason = EditRefusedMessage
+	}
+	s.finishBouncerEditLocked("", reason)
 }
 
 // requestBouncerListingLocked asks for the listing once, for a server that did

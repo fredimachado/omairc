@@ -176,3 +176,61 @@ func TestBouncerPreviewFailsClosedAndPlainSentencesStayReadable(t *testing.T) {
 		}
 	}
 }
+
+func liberaNetwork() BouncerNetwork {
+	return BouncerNetwork{NetID: "42", Name: "Libera", Host: "irc.libera.chat", Nickname: "fred"}
+}
+
+func TestANewNetworkSendsItsAddressAndWhatWasFilledIn(t *testing.T) {
+	network := liberaNetwork()
+	network.Name, network.Realname, network.Nickname = "My; Net", `Fred \ M`, ""
+	password := "hunter 2"
+	want := `host=irc.libera.chat;port=6697;tls=1;name=My\:\sNet;realname=Fred\s\\\sM;pass=hunter\s2`
+	if got := BouncerAttributesBetween(nil, network, &password).encoded(); got != want {
+		t.Fatalf("attributes = %s, want %s", got, want)
+	}
+}
+
+func TestAChangeSendsOnlyWhatDiffers(t *testing.T) {
+	yes, no, empty := true, false, ""
+	before := liberaNetwork()
+	for want, change := range map[string]struct {
+		edit     func(*BouncerNetwork)
+		password *string
+	}{
+		// The defaults the form shows for a port and TLS the bouncer left out are
+		// no change.
+		"":                                     {edit: func(n *BouncerNetwork) { n.Port, n.TLS = 6697, &yes }},
+		`name=Libera\sChat;nickname=`:          {edit: func(n *BouncerNetwork) { n.Name, n.Nickname = "Libera Chat", "" }},
+		"host=irc.libera.chat;port=6667;tls=0": {edit: func(n *BouncerNetwork) { n.TLS = &no }},
+		"pass=":                                {edit: func(*BouncerNetwork) {}, password: &empty},
+	} {
+		after := liberaNetwork()
+		change.edit(&after)
+		attributes := BouncerAttributesBetween(&before, after, change.password)
+		if got := attributes.encoded(); got != want || attributes.Empty() != (want == "") {
+			t.Errorf("attributes = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestAnEditKnowsItsOwnAnswer(t *testing.T) {
+	remove := BouncerEdit{Subcommand: BouncerDelete, NetID: "42"}
+	add := BouncerEdit{Subcommand: BouncerAdd}
+	for _, test := range []struct {
+		edit BouncerEdit
+		line string
+		want bool
+	}{
+		{remove, "BOUNCER delnetwork 42", true},
+		{remove, "BOUNCER DELNETWORK 43", false},
+		{remove, "BOUNCER CHANGENETWORK 42", false},
+		{remove, "BOUNCER DELNETWORK", false},
+		{remove, "FAIL BOUNCER DELNETWORK 42 :No", false},
+		{add, "BOUNCER ADDNETWORK 44", true},
+	} {
+		if got := test.edit.IsAnsweredBy(bouncerMessage(t, test.line)); got != test.want {
+			t.Errorf("IsAnsweredBy(%s) = %v", test.line, got)
+		}
+	}
+}

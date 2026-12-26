@@ -132,6 +132,10 @@ type Controller struct {
 	// OnBouncerNetworksChanged fires when a bouncer lists its networks or
 	// changes the list. Nil-able; the shell wires it to the connection roster.
 	OnBouncerNetworksChanged func(networkID string, networks []irc.BouncerNetwork)
+	// OnBouncerEditFinished fires when a change sent with EditBouncer ended:
+	// netID is the changed network, or reason says why nothing changed.
+	// Nil-able; the shell wires it to the connection roster.
+	OnBouncerEditFinished func(networkID, netID, reason string)
 	// OnMonitorArrived is called for each MONITOR presence change the monitor
 	// coordinator reports. It is nil-able; the shell owns the inbox append and
 	// the desktop notification.

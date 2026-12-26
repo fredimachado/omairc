@@ -46,6 +46,7 @@ func newBouncerFixture(t *testing.T, store *storage.ProfileStore) *bouncerFixtur
 	fixture := &bouncerFixture{t: t, conn: conn, ctrl: ctrl, factory: factory,
 		wires: make(map[*session.Session]*session.LoopbackTransport)}
 	ctrl.OnBouncerNetworksChanged = conn.SyncBouncerNetworks
+	ctrl.OnBouncerEditFinished = conn.FinishBouncerEdit
 	if store == nil {
 		conn.SetStoredProfiles([]NetworkProfile{sojuProfile()})
 	} else {
@@ -242,8 +243,8 @@ func TestAChildShowsItsOwnChannelsAndLeavesTheProfileAlone(t *testing.T) {
 	if !fixture.hasConversation(sojuLiberaID, "#omarchy") {
 		t.Fatalf("conversations = %+v", fixture.ctrl.Conversations())
 	}
-	if got := networkIDs(fixture.conn); !slices.Equal(got, []string{sojuID}) {
-		t.Fatalf("a child is no saved network: %q", got)
+	if got := fixture.conn.stored; len(got) != 1 {
+		t.Fatalf("a child is no saved network: %+v", got)
 	}
 	if got := fixture.conn.stored[0].AutojoinChannels; len(got) != 0 {
 		t.Fatalf("the profile joins %q", got)

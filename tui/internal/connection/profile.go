@@ -66,6 +66,9 @@ type NetworkProfile struct {
 	AutojoinKeys     map[string]string
 	IconColor        int
 	AvatarURL        string
+	// BouncerSecrets is the netids of the networks behind this bouncer whose
+	// password is in the credential store.
+	BouncerSecrets []string
 }
 
 // CreateProfile builds a fresh profile with a random network id: eight random
@@ -281,16 +284,19 @@ func profilesEqual(left, right NetworkProfile) bool {
 		slices.Equal(left.AutojoinChannels, right.AutojoinChannels) &&
 		maps.Equal(left.AutojoinKeys, right.AutojoinKeys) &&
 		left.IconColor == right.IconColor &&
-		left.AvatarURL == right.AvatarURL
+		left.AvatarURL == right.AvatarURL &&
+		slices.Equal(left.BouncerSecrets, right.BouncerSecrets)
 }
 
 // sessionProfilesEqual is profilesEqual without the fields a session does not
-// connect with: the name (renamed in place), the icon colour, and
-// ConnectOnStartup. Apply keeps a running session when only those change.
+// connect with: the name (renamed in place), the icon colour, ConnectOnStartup,
+// and which bouncer networks have a saved password. Apply keeps a running session
+// when only those change.
 func sessionProfilesEqual(left, right NetworkProfile) bool {
 	left.Name, right.Name = "", ""
 	left.IconColor, right.IconColor = 0, 0
 	left.ConnectOnStartup, right.ConnectOnStartup = false, false
+	left.BouncerSecrets, right.BouncerSecrets = nil, nil
 	return profilesEqual(left, right)
 }
 

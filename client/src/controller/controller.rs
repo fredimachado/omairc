@@ -149,6 +149,8 @@ pub struct Controller {
     pub(super) bouncer_lists: BTreeMap<String, Vec<BouncerNetwork>>,
     /// The bouncer profiles that were started afresh, so their next list starts every network.
     pub(super) bouncer_restarts: BTreeSet<String>,
+    /// The changes to a bouncer's networks that wait for its answer, and the answers.
+    pub(super) bouncer_edits: super::bounceredit::BouncerEdits,
     /// The direct messages to reopen, and the ones the user closed (`IrcOpenDirectStore`).
     pub(super) open_directs: OpenDirectStore,
     /// The networks whose MOTD-end restore has run (`openDirectsMotdSeen`).
@@ -262,6 +264,7 @@ impl Controller {
             bouncers: BTreeMap::new(),
             bouncer_lists: BTreeMap::new(),
             bouncer_restarts: BTreeSet::new(),
+            bouncer_edits: Default::default(),
             open_directs: OpenDirectStore::new(&backing),
             open_directs_motd_seen: BTreeSet::new(),
             applied_profile_avatars: BTreeSet::new(),
@@ -533,6 +536,10 @@ impl Controller {
             } => {
                 self.bouncer_lists.insert(network_id, networks);
             }
+            SessionEvent::BouncerEditFinished {
+                network_id,
+                outcome,
+            } => self.bouncer_edit_finished(network_id, outcome),
         }
     }
 

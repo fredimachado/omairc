@@ -1,8 +1,8 @@
 //! The network rail on the left of the Connection tab (`client/src/ui/sheets/connect/`
-//! `networkRail`): the saved networks and the draft, the `+ Add network` row, and
-//! the `Shortcuts` hint at its foot.
+//! `networkRail`): the saved networks and the draft, each bouncer's networks indented under
+//! it, the add rows, and the `Shortcuts` hint at its foot.
 //! The rows scroll inside their own list. Its children are the rail stops in
-//! order, the rows and then the Add row, so `ScrollHandle::scroll_to_item` with a
+//! order (`ConnectState::rail_stops`), so `ScrollHandle::scroll_to_item` with a
 //! stop's index brings it into view (`Shell::reveal_connect`).
 
 use gpui::{div, prelude::*, FontWeight, MouseButton};
@@ -29,11 +29,19 @@ pub fn render_rail(view: &ConnectView<'_>) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(scaled_px(style, 6.));
-    for row in view.state.rows() {
-        list = list.child(network_row(view, &row));
-    }
-    if view.state.can_add() {
-        list = list.child(add_row(view));
+    let rows = view.state.rows();
+    for stop in view.state.rail_stops() {
+        list = match &stop {
+            Stop::Network(id) => match rows.iter().find(|row| row.network_id == *id) {
+                Some(row) => list.child(network_row(view, row)),
+                None => list,
+            },
+            Stop::AddBouncerNetwork(bouncer) => {
+                let label = view.state.add_to_bouncer_label(bouncer);
+                list.child(add_row(view, stop, label))
+            }
+            _ => list.child(add_row(view, stop, ADD_NETWORK_LABEL.to_owned())),
+        };
     }
 
     div()
@@ -79,7 +87,8 @@ fn network_row(view: &ConnectView<'_>, row: &RailRow) -> impl IntoElement {
         .flex_shrink_0()
         .flex()
         .items_center()
-        .px(scaled_px(style, 8.))
+        .pl(scaled_px(style, if row.behind_bouncer { BEHIND_INSET } else { 8. }))
+        .pr(scaled_px(style, 8.))
         .rounded(scaled_px(style, 6.))
         .bg(fill)
         .cursor_pointer()
@@ -100,11 +109,17 @@ fn network_row(view: &ConnectView<'_>, row: &RailRow) -> impl IntoElement {
     item
 }
 
-/// `+ Add network`, shown while the selection is saved and clean. A focus ring
-/// marks it, as Qt's border does.
-fn add_row(view: &ConnectView<'_>) -> impl IntoElement {
+/// Where the label of a bouncer's network starts, past the bouncer's own.
+const BEHIND_INSET: f32 = 20.;
+
+/// `+ Add network`, or `+ Add to <bouncer>` indented with the bouncer's networks. Both show
+/// while the selection is saved and clean. A focus ring marks the row, as Qt's border does.
+fn add_row(view: &ConnectView<'_>, stop: Stop, label: String) -> impl IntoElement {
     let style = view.style;
-    let stop = Stop::AddNetwork;
+    let inset = match stop {
+        Stop::AddBouncerNetwork(_) => BEHIND_INSET,
+        _ => 8.,
+    };
     let focused = view.is_focused(&stop);
     let hover = to_gpui(style.hover_color());
     let mut item = div()
@@ -113,7 +128,9 @@ fn add_row(view: &ConnectView<'_>) -> impl IntoElement {
         .flex_shrink_0()
         .flex()
         .items_center()
-        .justify_center()
+        // The border takes one of the inset's pixels.
+        .pl(scaled_px(style, inset - 1.))
+        .pr(scaled_px(style, 8.))
         .rounded(scaled_px(style, 6.))
         .border_1()
         .border_color(if focused {
@@ -135,7 +152,7 @@ fn add_row(view: &ConnectView<'_>) -> impl IntoElement {
             let click = view.click(stop.clone());
             move |_, window, cx| click(window, cx)
         })
-        .child(ADD_NETWORK_LABEL);
+        .child(div().min_w_0().truncate().child(label));
     if let Some(handle) = view.handle(&stop) {
         item = item.track_focus(handle);
     }

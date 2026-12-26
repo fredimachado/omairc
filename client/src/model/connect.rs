@@ -22,7 +22,11 @@ use crate::storage::profilestore::Profile as StoredProfile;
 use crate::storage::settings::Status;
 use crate::util::Secret as SecretText;
 
+mod bouncer;
 mod state;
+
+pub use bouncer::BouncerRow;
+use bouncer::BouncerWait;
 
 #[cfg(test)]
 mod tests;
@@ -182,6 +186,8 @@ pub enum Stop {
     Tab(ConnectTab),
     /// A rail row, by network id. The unsaved draft's row is one too.
     Network(String),
+    /// The row under a bouncer's networks that adds one to it, by the bouncer's network id.
+    AddBouncerNetwork(String),
     AddNetwork,
     ShortcutsHint,
     Field(ConnectField),
@@ -200,6 +206,16 @@ pub enum Stop {
     /// that session exists (`stops`), and it leaves the profile as it is.
     Disconnect,
     Apply,
+}
+
+impl Stop {
+    /// Whether the stop is in the network rail, where Up, Down, Home and End move.
+    pub fn on_rail(&self) -> bool {
+        matches!(
+            self,
+            Stop::Network(_) | Stop::AddBouncerNetwork(_) | Stop::AddNetwork
+        )
+    }
 }
 
 /// How a Preferences-tab row is controlled.
@@ -437,6 +453,9 @@ impl Profile {
             avatar_url: existing
                 .map(|stored| stored.avatar_url.clone())
                 .unwrap_or_default(),
+            bouncer_secrets: existing
+                .map(|stored| stored.bouncer_secrets.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -562,8 +581,10 @@ fn fresh_network_id_among(saved: &[Profile]) -> String {
 pub struct RailRow {
     pub network_id: String,
     pub label: String,
-    /// False for the unsaved draft at the end of the rail.
+    /// False for the unsaved draft.
     pub stored: bool,
+    /// Whether this is a bouncer's network, which sits indented under the bouncer.
+    pub behind_bouncer: bool,
     pub selected: bool,
     pub icon_color: Option<u8>,
 }
@@ -593,8 +614,12 @@ enum DraftOrigin {
     /// The draft edits the saved profile with the selected id.
     Saved,
     /// An unsaved draft. `from` is the saved network Add ran on (`None` for a first run with
-    /// no network saved), which Discard returns to.
-    New { from: Option<String> },
+    /// no network saved), which Discard returns to. `bouncer` is the bouncer it is being added
+    /// to, and `None` for a network of its own.
+    New {
+        from: Option<String>,
+        bouncer: Option<String>,
+    },
 }
 
 /// What the selected network's draft is. It is derived from the origin and the text, never
@@ -641,6 +666,15 @@ pub struct ConnectState {
     nickserv_edited: bool,
     /// The sentence the last Apply left for each network (`persistenceMessages`).
     persistence: BTreeMap<String, String>,
+    /// The networks behind each saved bouncer that listed them, by the bouncer's id.
+    bouncers: BTreeMap<String, Vec<BouncerRow>>,
+    /// The change to a bouncer's network that waits for its answer. The form is locked
+    /// meanwhile.
+    bouncer_wait: Option<BouncerWait>,
+    /// Why the last change to a bouncer's network failed. Cleared with the draft.
+    bouncer_notice: String,
+    /// The bouncer accepted an Apply, so the sheet closes. Taken by `take_close_request`.
+    close_request: bool,
 }
 
 /// One secret slot of a network, as the sheet words it.

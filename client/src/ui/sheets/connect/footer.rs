@@ -200,7 +200,7 @@ fn disconnect_button(view: &ConnectView<'_>) -> impl IntoElement {
 /// and muted, and a press does nothing. The problem line above says why.
 fn apply_button(view: &ConnectView<'_>) -> impl IntoElement {
     let style = view.style;
-    let ready = view.state.problem().is_none();
+    let ready = view.state.problem().is_none() && !view.state.bouncer_waiting();
     let focused = view.is_focused(&Stop::Apply);
     let ink = to_gpui(style.ink_color());
     let accent = to_gpui(style.accent_color());

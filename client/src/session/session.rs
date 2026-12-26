@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::irc::bouncer::BouncerNetworks;
+use crate::irc::bouncer::{BouncerEdit, BouncerNetworks};
 use crate::irc::capability::IrcCapabilitySet;
 use crate::irc::capabilitynegotiation::IrcCapabilityNegotiation;
 use crate::irc::casemapping::IrcCaseMapping;
@@ -39,6 +39,7 @@ use crate::irc::wiretext::wire_text;
 
 use super::batch::BatchLedger;
 use super::caps::SaslState;
+use super::bouncer::EDIT_CUT_OFF_MESSAGE;
 use super::clock::Clock;
 use super::config::SessionConfig;
 use super::connection::Connection;
@@ -137,6 +138,8 @@ pub(crate) struct Core {
     pub(crate) bouncer_listed: bool,
     /// Whether this connection sent `BOUNCER BIND`.
     pub(crate) bouncer_bound: bool,
+    /// The change to the login's networks that waits for the bouncer's answer.
+    pub(crate) bouncer_edit: Option<BouncerEdit>,
 
     pub(crate) typing: TypingPublisher,
     pub(crate) framer: IrcFramer,
@@ -528,6 +531,7 @@ impl Core {
             bouncer_networks: BouncerNetworks::default(),
             bouncer_listed: false,
             bouncer_bound: false,
+            bouncer_edit: None,
             typing: TypingPublisher::default(),
             framer: IrcFramer::new(),
             batches: BatchLedger::default(),
@@ -578,6 +582,7 @@ impl Core {
         }
         if self.state == SessionState::Registered && state != SessionState::Registered {
             self.pending_invite = None;
+            self.finish_bouncer_edit(Err(EDIT_CUT_OFF_MESSAGE.to_owned()));
         }
         self.state = state;
         let network_id = self.network_id();

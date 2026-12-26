@@ -43,6 +43,9 @@ pub struct Profile {
     /// The palette slot, or `None` when the network has none.
     pub icon_color: Option<u8>,
     pub avatar_url: String,
+    /// The netids of the networks behind this bouncer whose password is in the credential
+    /// store.
+    pub bouncer_secrets: Vec<String>,
 }
 
 impl Profile {
@@ -67,6 +70,7 @@ impl Profile {
             autojoin_keys: BTreeMap::new(),
             icon_color: None,
             avatar_url: String::new(),
+            bouncer_secrets: Vec::new(),
         }
     }
 }
@@ -299,6 +303,9 @@ fn read_profile(settings: &Settings, id: &str) -> Profile {
         autojoin_channels,
         icon_color,
         avatar_url: settings.value(&group, "avatarUrl"),
+        bouncer_secrets: settings
+            .string_list(&group, "bouncerSecrets")
+            .unwrap_or_default(),
     }
 }
 
@@ -330,6 +337,9 @@ fn write_profile(settings: &mut Settings, group: &str, profile: &Profile) {
     }
     if !profile.avatar_url.is_empty() {
         settings.set_value(group, "avatarUrl", &profile.avatar_url);
+    }
+    if !profile.bouncer_secrets.is_empty() {
+        settings.set_string_list(group, "bouncerSecrets", &profile.bouncer_secrets);
     }
 }
 
@@ -376,6 +386,7 @@ mod tests {
             autojoin_keys: BTreeMap::from([("#lab".to_owned(), "hunter2".to_owned())]),
             icon_color: Some(3),
             avatar_url: "https://omairc.app/omairc128.png".to_owned(),
+            bouncer_secrets: vec!["42".to_owned()],
             ..Profile::new(id)
         }
     }

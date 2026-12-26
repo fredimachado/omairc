@@ -3,9 +3,12 @@
 
 use super::batch::history_config;
 use super::fixture::Fixture;
-use crate::irc::bouncer::BouncerNetworkState;
+use crate::irc::bouncer::{BouncerAttributes, BouncerEdit, BouncerNetwork, BouncerNetworkState};
 use crate::irc::statusentry;
-use crate::session::bouncer::BIND_UNAVAILABLE_MESSAGE;
+use crate::session::bouncer::{
+    BIND_UNAVAILABLE_MESSAGE, EDIT_BUSY_MESSAGE, EDIT_CUT_OFF_MESSAGE, EDIT_REFUSED_MESSAGE,
+    EDIT_TOO_LONG_MESSAGE, EDIT_UNANSWERED_MESSAGE, EDIT_UNAVAILABLE_MESSAGE,
+};
 use crate::session::config::SessionConfig;
 use crate::session::events::{ErrorKind, SessionEvent, SessionState};
 
@@ -330,4 +333,135 @@ fn the_listing_is_requested_only_when_the_server_will_not_send_it() {
     let fx = negotiated(login_config("42"), &BOTH_CAPS[..2]);
     fx.inject(welcome);
     assert_eq!(asks(&fx), 0, "a bound connection does not manage the login");
+}
+
+/// A registered control connection that has the list.
+fn control_fixture(caps: &[&str]) -> Fixture {
+    let fx = negotiated(login_config(""), caps);
+    fx.inject(":soju 001 omairc :Welcome\r\n");
+    fx.inject(LISTING);
+    fx
+}
+
+/// Adds a network called `name`, with the server password `hunter; 2`.
+fn add_edit(name: &str) -> BouncerEdit {
+    let network = BouncerNetwork {
+        name: name.to_owned(),
+        host: "irc.ergo.chat".to_owned(),
+        ..BouncerNetwork::default()
+    };
+    let password = Some("hunter; 2".to_owned().into());
+    BouncerEdit::Add(BouncerAttributes::between(None, &network, password))
+}
+
+/// How every change so far ended.
+fn answers(fx: &Fixture) -> Vec<Result<String, String>> {
+    fx.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SessionEvent::BouncerEditFinished { outcome, .. } => Some(outcome),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_edit_goes_out_and_ends_with_the_bouncers_answer() {
+    let fx = control_fixture(&BOTH_CAPS);
+    let rename = BouncerNetwork {
+        name: "Libera Chat".to_owned(),
+        ..BouncerNetwork::default()
+    };
+    let attributes = BouncerAttributes::between(Some(&BouncerNetwork::default()), &rename, None);
+    let net_id = "42".to_owned();
+    for (edit, sent, answer, id) in [
+        (
+            add_edit("Ergo"),
+            "ADDNETWORK host=irc.ergo.chat;port=6697;tls=1;name=Ergo;pass=hunter\\:\\s2",
+            "ADDNETWORK 44",
+            "44",
+        ),
+        (
+            BouncerEdit::Change { net_id: net_id.clone(), attributes },
+            "CHANGENETWORK 42 name=Libera\\sChat",
+            "CHANGENETWORK 42",
+            "42",
+        ),
+        (BouncerEdit::Delete { net_id }, "DELNETWORK 42", "DELNETWORK 42", "42"),
+    ] {
+        let before = answers(&fx).len();
+        assert_eq!(fx.session.edit_bouncer(edit), Ok(()));
+        assert_eq!(fx.last_frame(), format!("BOUNCER {sent}\r\n"));
+        assert_eq!(fx.session.edit_bouncer(add_edit("Other")), Err(EDIT_BUSY_MESSAGE));
+        fx.inject(":soju BOUNCER NETWORK 43 state=connected\r\n");
+        assert_eq!(answers(&fx).len(), before, "a pushed change is no answer");
+        fx.inject(&format!(":soju BOUNCER {answer}\r\n"));
+        assert_eq!(answers(&fx)[before..], [Ok(id.to_owned())]);
+    }
+    assert!(!fx.wrote("BOUNCER LISTNETWORKS\r\n"), "the server pushes its changes");
+}
+
+#[test]
+fn a_refused_edit_says_why_and_never_shows_the_password() {
+    let fx = control_fixture(&BOTH_CAPS);
+    for (line, want) in [
+        ("UNKNOWN_ERROR ADDNETWORK :Failed to create network: name taken", "Failed to create network: name taken"),
+        ("NEED_ATTRIBUTE ADDNETWORK host :Missing host", "Missing host"),
+        ("UNKNOWN_ERROR ADDNETWORK :Bad value hunter; 2", EDIT_REFUSED_MESSAGE),
+        ("INVALID_ATTRIBUTE ADDNETWORK pass hunter\\:\\s2 :No", EDIT_REFUSED_MESSAGE),
+    ] {
+        assert_eq!(fx.session.edit_bouncer(add_edit("Ergo")), Ok(()));
+        let before = answers(&fx).len();
+        fx.inject(":soju FAIL BOUNCER INVALID_NETID DELNETWORK 9 :Not this one\r\n");
+        assert_eq!(answers(&fx).len(), before);
+        fx.inject(&format!(":soju FAIL BOUNCER {line}\r\n"));
+        assert_eq!(answers(&fx)[before..], [Err(want.to_owned())], "{line}");
+    }
+    let status = status_texts(&fx);
+    assert!(!status.iter().any(|text| text.contains("hunter")), "{status:?}");
+}
+
+#[test]
+fn an_edit_ends_when_the_bouncer_goes_quiet_or_away() {
+    let fx = control_fixture(&BOTH_CAPS);
+    assert_eq!(fx.session.edit_bouncer(add_edit("Ergo")), Ok(()));
+    fx.clock.advance(std::time::Duration::from_millis(45000));
+    assert_eq!(answers(&fx), [Err(EDIT_UNANSWERED_MESSAGE.to_owned())]);
+    fx.inject(":soju BOUNCER ADDNETWORK 44\r\n");
+    assert_eq!(answers(&fx).len(), 1, "a late answer is for nothing");
+
+    assert_eq!(fx.session.edit_bouncer(add_edit("Ergo")), Ok(()));
+    fx.transport.remote_close();
+    assert_eq!(answers(&fx)[1..], [Err(EDIT_CUT_OFF_MESSAGE.to_owned())]);
+}
+
+#[test]
+fn only_a_connected_control_connection_takes_an_edit() {
+    let bound = negotiated(login_config("42"), &BOTH_CAPS);
+    bound.inject(":soju 001 omairc :Welcome\r\n");
+    let early = negotiated(login_config(""), &BOTH_CAPS);
+    let plain = control_fixture(&["batch"]);
+    for fx in [bound, early, plain] {
+        assert_eq!(fx.session.edit_bouncer(add_edit("Ergo")), Err(EDIT_UNAVAILABLE_MESSAGE));
+        assert!(!fx.frames().iter().any(|frame| frame.contains("ADDNETWORK")));
+    }
+    let fx = control_fixture(&BOTH_CAPS);
+    assert_eq!(
+        fx.session.edit_bouncer(add_edit(&"x".repeat(600))),
+        Err(EDIT_TOO_LONG_MESSAGE)
+    );
+    assert!(answers(&fx).is_empty());
+}
+
+#[test]
+fn a_server_that_pushes_nothing_is_asked_for_the_list_after_an_edit() {
+    let fx = control_fixture(&["batch", "soju.im/bouncer-networks"]);
+    let asked = || {
+        let frames = fx.frames();
+        frames.iter().filter(|frame| frame.contains("LISTNETWORKS")).count()
+    };
+    let before = asked();
+    assert_eq!(fx.session.edit_bouncer(add_edit("Ergo")), Ok(()));
+    fx.inject(":soju BOUNCER ADDNETWORK 44\r\n");
+    assert_eq!(asked(), before + 1);
 }

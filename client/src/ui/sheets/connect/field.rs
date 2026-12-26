@@ -29,7 +29,7 @@ pub fn text_field(view: &ConnectView<'_>, field: ConnectField) -> impl IntoEleme
     if let Some(badge) = field.badge() {
         label_row = label_row.child(badge_chip(view, badge));
     }
-    let help = field.help();
+    let help = view.state.help(field);
     if let Some(text) = help {
         label_row = label_row.child(help_mark(view, Stop::FieldHelp(field), text));
     }
