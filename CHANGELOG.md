@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Applying a change to a connected network's name, icon colour or `Connect
+  automatically on startup` no longer disconnects and reconnects it, in both
+  clients. The session uses none of them; the new name shows at once. Changes
+  to the server, the identity, the autojoin list or a password still reconnect.
 - On a desktop whose keychain answers asynchronously (the Secret Service on
   Linux), the first Connect of a network with no saved password saved it,
   then refused with "The saved password could not be read from secure
