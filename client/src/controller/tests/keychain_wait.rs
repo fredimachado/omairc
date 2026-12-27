@@ -15,8 +15,10 @@ use crate::storage::credentialstore::{
 use crate::storage::profilestore::Profile;
 use crate::session::transport::{ConnectionState, Transport};
 use crate::storage::Backing;
+use crate::util::testdir::TempDir;
 
 use super::credentials::{clock, complete_profile, Loopbacks, NET};
+use super::persistence::{disk, launch, libera, save, LIBERA};
 
 struct FailingRead(MemoryCredentialStore);
 
@@ -782,5 +784,63 @@ fn applying_a_new_host_to_a_network_with_no_saved_password_connects_on_the_first
         loopbacks.get(NET).state(),
         ConnectionState::Disconnected,
         "the new host connects on the first press"
+    );
+}
+
+#[test]
+fn a_network_with_no_saved_password_connects_on_launch() {
+    let dir = TempDir::new("startup-no-password");
+    let backing = disk(&dir);
+    {
+        let mut first = launch(&backing, Box::new(Loopbacks::default()));
+        save(
+            &mut first,
+            Profile {
+                connect_on_startup: true,
+                ..libera(NET)
+            },
+        );
+        save(&mut first, libera(LIBERA));
+    }
+
+    // The next launch reads a durable, empty keychain that answers after a moment, as the
+    // Secret Service does. The reads that loading starts are still out at activate_startup.
+    let secrets = Arc::new(Mutex::new(MemoryCredentialStore::default()));
+    let delay = Duration::from_millis(100);
+    let loopbacks = Loopbacks::default();
+    let mut controller = Controller::with_backing(clock(), Box::new(loopbacks.clone()), backing);
+    controller.credentials = DeferringCredentialStore::new(
+        Box::new(SlowMemoryStore {
+            secrets: Arc::clone(&secrets),
+            delay,
+            pending: PendingRemovals::default(),
+        }),
+        move |key| {
+            thread::sleep(delay);
+            secrets.lock().expect("lock").read(key)
+        },
+    );
+    controller.load_stored();
+    assert!(!controller.profile(NET).expect("loaded").secret_saved);
+    assert_eq!(controller.activate_startup(), 0, "the read is still out");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while (loopbacks.opened() < 2 || !controller.keychain_waits.is_empty())
+        && Instant::now() < deadline
+    {
+        controller.poll_credential_reads();
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    assert_eq!(loopbacks.opened(), 2, "both networks are registered");
+    assert_eq!(controller.last_error_for(NET), None, "nothing was refused");
+    assert_eq!(
+        loopbacks.get(NET).state(),
+        ConnectionState::Connecting,
+        "it connects once the keychain has answered"
+    );
+    assert_eq!(
+        loopbacks.get(LIBERA).state(),
+        ConnectionState::Idle,
+        "one that did not ask is registered and left alone"
     );
 }
