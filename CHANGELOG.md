@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-27
+
 ### Added
 
 - The Connect sheet in both clients has Account and Bouncer network fields,
@@ -1181,7 +1183,8 @@ First public release: a simple IRC client for Omarchy.
 - Keyboard map, slash-command complete, selectable transcript, and follow-unseen.
 - qmake Unix install tree and a GitHub Releases pacman repository.
 
-[Unreleased]: https://github.com/fredimachado/omairc/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/fredimachado/omairc/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/fredimachado/omairc/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/fredimachado/omairc/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/fredimachado/omairc/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/fredimachado/omairc/compare/v1.11.0rc2...v1.11.0
