@@ -76,7 +76,7 @@ fn a_bouncers_network_has_the_fields_the_bouncer_keeps() {
     assert_eq!(state.bouncer_state(), "Soju: Connected");
     assert_eq!(state.initial_focus(), Stop::Field(ConnectField::Name));
     let fields: Vec<ConnectField> = state
-        .stops(&[], false)
+        .stops(false)
         .into_iter()
         .filter_map(|stop| match stop {
             Stop::Field(field) => Some(field),
@@ -95,8 +95,8 @@ fn a_bouncers_network_has_the_fields_the_bouncer_keeps() {
             ConnectField::ServerPassword,
         ]
     );
-    assert!(!state.stops(&[], false).contains(&Stop::ConnectOnStartup));
-    assert!(state.can_remove(&[]), "its bouncer is there to show");
+    assert!(!state.stops(false).contains(&Stop::ConnectOnStartup));
+    assert!(state.can_remove(), "its bouncer is there to show");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn apply_asks_for_what_changed_and_locks_the_form_until_the_answer() {
     assert_eq!(state.bouncer_notice(), "Waiting for the bouncer");
     state.set_text(ConnectField::Name, "typed too late");
     assert_eq!(state.text(ConnectField::Name), "Libera Chat ");
-    assert!(!state.select("ergo") && !state.can_add() && !state.can_remove(&[]));
+    assert!(!state.select("ergo") && !state.can_add() && !state.can_remove());
 
     state.finish_bouncer_edit(SOJU, Err("Name taken".to_owned()));
     assert_eq!(state.bouncer_notice(), "Name taken");
@@ -217,4 +217,16 @@ fn a_saved_password_is_forgotten_with_apply() {
     state.set_text(ConnectField::ServerPassword, "hunter2");
     assert_eq!(state.credential_status(), "password changed; apply to save securely");
     assert!(state.bouncer_change().is_some());
+}
+
+#[test]
+fn removing_the_only_bouncer_takes_its_networks_and_starts_over() {
+    let mut state = ConnectState::from_stored(&[stored(SOJU, "Soju", "fred")]);
+    state.sync_bouncers(lists(vec![listed("42", "Libera")]));
+    state.remove();
+    assert_eq!(state.remove(), RemoveOutcome::Removed(SOJU.to_owned()));
+    assert!(state.setup_required());
+    let rows = state.rows();
+    assert_eq!(rows.len(), 1, "only the new draft is left: {rows:?}");
+    assert!(!rows[0].stored && !rows[0].behind_bouncer);
 }

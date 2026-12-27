@@ -9,6 +9,7 @@ mod multiline;
 mod quit;
 mod replies;
 mod reader_position;
+mod remove;
 mod scroll_place;
 mod scroll_restore;
 mod search;

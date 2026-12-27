@@ -68,8 +68,6 @@ pub fn bind_connect_keys(cx: &mut App) {
 /// Everything the card draws in one frame, read from the shell.
 pub struct ConnectView<'a> {
     pub state: &'a ConnectState,
-    /// The networks that hold a conversation (Remove needs another one to show).
-    pub populated: &'a [String],
     /// Whether the selected network's session is live or reconnecting, so Disconnect
     /// shows. The controller answers it (`Controller::can_disconnect`).
     pub disconnectable: bool,

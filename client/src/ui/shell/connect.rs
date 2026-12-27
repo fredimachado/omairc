@@ -185,7 +185,6 @@ impl Shell {
             self.connect_remove_from_bouncer(cx);
             return;
         }
-        let populated = self.populated_networks();
         let network_id = self.connect.selected().to_owned();
         let was_status = self
             .status_network()
@@ -193,7 +192,7 @@ impl Shell {
         let outcome = {
             let controller = &mut self.controller;
             self.connect
-                .remove_with_forget(&populated, |id| controller.forget_network(id))
+                .remove_with_forget(|id| controller.forget_network(id))
         };
         if let RemoveOutcome::Removed(_) = outcome {
             self.after_network_removed(was_status, window, cx);
@@ -264,12 +263,8 @@ impl Shell {
 
     /// The stop that holds focus in the Connect card, if one does.
     pub fn connect_focused(&self, window: &Window) -> Option<Stop> {
-        self.connect_ui.focused(
-            &self
-                .connect
-                .stops(&self.populated_networks(), self.connect_disconnectable()),
-            window,
-        )
+        self.connect_ui
+            .focused(&self.connect.stops(self.connect_disconnectable()), window)
     }
 
     /// Moves focus to `stop` and brings it into view. The keys then act on it.
@@ -364,12 +359,8 @@ impl Shell {
             self.connect.apply_forget_result(slot, settled);
         }
         if was_focused {
-            let populated = self.populated_networks();
             let disconnectable = self.connect_disconnectable();
-            if let Some(target) = self
-                .connect
-                .focus_after_forget(slot, &populated, disconnectable)
-            {
+            if let Some(target) = self.connect.focus_after_forget(slot, disconnectable) {
                 self.focus_connect(target, window, cx);
             }
         }
@@ -440,11 +431,10 @@ impl Shell {
             return false;
         }
         let focused = self.connect_focused(window);
-        let populated = self.populated_networks();
         let disconnectable = self.connect_disconnectable();
-        if let Some(target) =
-            self.connect
-                .step_stop(&populated, disconnectable, focused.as_ref(), backwards)
+        if let Some(target) = self
+            .connect
+            .step_stop(disconnectable, focused.as_ref(), backwards)
         {
             self.focus_connect(target, window, cx);
         }
@@ -550,7 +540,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // The controller dropped the selection with the network. The first row left takes
-        // it (the model only removes a network when another one has a conversation).
+        // it. With no conversation anywhere, a Status that is still there stays, else the
+        // first network left shows its own. With no network left the window is as on a
+        // first run.
         if self.controller.selected().is_none() {
             let fallback = self
                 .sidebar_walk()
@@ -558,6 +550,14 @@ impl Shell {
                 .map(|row| row.conversation.clone());
             if let Some(target) = fallback {
                 self.select(target, cx);
+            } else if let Some(other) = self
+                .status_network()
+                .into_iter()
+                .chain(self.connect.saved().iter().map(|profile| profile.network_id.clone()))
+                .find(|id| self.controller.knows_network(id))
+            {
+                self.controller.open_status(&other);
+                self.sync_view(cx);
             }
         }
         self.drain_notifications(cx);

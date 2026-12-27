@@ -219,7 +219,7 @@ impl ConnectState {
     /// Remove on a bouncer's network: the first press arms the button, and the second returns
     /// what to ask the bouncer for.
     pub fn remove_from_bouncer(&mut self) -> Option<BouncerEdit> {
-        if !self.can_remove(&[]) {
+        if !self.can_remove() {
             self.remove_armed = false;
             return None;
         }
