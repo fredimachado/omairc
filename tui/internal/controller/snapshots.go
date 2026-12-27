@@ -148,7 +148,7 @@ func (c *Controller) Members() []MemberSnapshot {
 // rebuildConversations recomputes the sidebar snapshot. It is called only from
 // Publish.
 func (c *Controller) rebuildConversations() {
-	keys := irc.SidebarOrderWithNetworks(c.reducer, c.networkOrder)
+	keys := irc.SidebarOrderWithNetworks(c.reducer, c.NetworkOrder())
 	now := c.now()
 	rows := make([]ConversationSnapshot, 0, len(keys))
 	for _, key := range keys {

@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use crate::irc::bouncer::{BouncerEdit, BouncerNetworks};
 use crate::irc::capability::IrcCapabilitySet;
 use crate::irc::capabilitynegotiation::IrcCapabilityNegotiation;
 use crate::irc::casemapping::IrcCaseMapping;
@@ -38,6 +39,7 @@ use crate::irc::wiretext::wire_text;
 
 use super::batch::BatchLedger;
 use super::caps::SaslState;
+use super::bouncer::EDIT_CUT_OFF_MESSAGE;
 use super::clock::Clock;
 use super::config::SessionConfig;
 use super::connection::Connection;
@@ -130,6 +132,14 @@ pub(crate) struct Core {
     pub(crate) read_marker_token: Option<&'static str>,
     pub(crate) metadata: MetadataCapability,
     pub(crate) published_caps: IrcCapabilitySet,
+    /// What this connection was told about the login's networks.
+    pub(crate) bouncer_networks: BouncerNetworks,
+    /// Whether this connection got a full listing. Until then the table can be partial.
+    pub(crate) bouncer_listed: bool,
+    /// Whether this connection sent `BOUNCER BIND`.
+    pub(crate) bouncer_bound: bool,
+    /// The change to the login's networks that waits for the bouncer's answer.
+    pub(crate) bouncer_edit: Option<BouncerEdit>,
 
     pub(crate) typing: TypingPublisher,
     pub(crate) framer: IrcFramer,
@@ -376,6 +386,12 @@ impl Session {
         self.shared.core.borrow().metadata.clone()
     }
 
+    /// The networks the bouncer behind this login listed. Empty when the server is not a
+    /// bouncer that offers `soju.im/bouncer-networks`.
+    pub fn bouncer_networks(&self) -> BouncerNetworks {
+        self.shared.core.borrow().bouncer_networks.clone()
+    }
+
     /// Whether a CHATHISTORY request is outstanding on any target.
     #[cfg(test)]
     pub fn history_pending(&self) -> bool {
@@ -512,6 +528,10 @@ impl Core {
             read_marker_token: None,
             metadata: MetadataCapability::default(),
             published_caps: IrcCapabilitySet::default(),
+            bouncer_networks: BouncerNetworks::default(),
+            bouncer_listed: false,
+            bouncer_bound: false,
+            bouncer_edit: None,
             typing: TypingPublisher::default(),
             framer: IrcFramer::new(),
             batches: BatchLedger::default(),
@@ -562,6 +582,7 @@ impl Core {
         }
         if self.state == SessionState::Registered && state != SessionState::Registered {
             self.pending_invite = None;
+            self.finish_bouncer_edit(Err(EDIT_CUT_OFF_MESSAGE.to_owned()));
         }
         self.state = state;
         let network_id = self.network_id();
@@ -733,6 +754,8 @@ impl Core {
         // high-water and stays until a separate reconnect ledger reset.
         self.read_markers.slots.clear();
         self.metadata = MetadataCapability::default();
+        self.forget_bouncer_networks();
+        self.bouncer_bound = false;
         self.typing.reset();
         self.publish_capabilities();
     }

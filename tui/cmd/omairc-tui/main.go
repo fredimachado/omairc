@@ -22,6 +22,7 @@ import (
 	"github.com/fredimachado/omairc/tui/internal/controller"
 	"github.com/fredimachado/omairc/tui/internal/crashlog"
 	"github.com/fredimachado/omairc/tui/internal/demo"
+	"github.com/fredimachado/omairc/tui/internal/irc"
 	"github.com/fredimachado/omairc/tui/internal/notify"
 	"github.com/fredimachado/omairc/tui/internal/session"
 	"github.com/fredimachado/omairc/tui/internal/storage"
@@ -147,6 +148,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		c.OnAutojoinChanged = func(networkID string, channels []string, keys map[string]string) {
 			if conn != nil {
 				conn.PersistAutojoin(networkID, channels, keys)
+			}
+		}
+		c.OnBouncerNetworksChanged = func(networkID string, networks []irc.BouncerNetwork) {
+			if conn != nil {
+				conn.SyncBouncerNetworks(networkID, networks)
+			}
+		}
+		c.OnBouncerEditFinished = func(networkID, netID, reason string) {
+			if conn != nil {
+				conn.FinishBouncerEdit(networkID, netID, reason)
 			}
 		}
 	}

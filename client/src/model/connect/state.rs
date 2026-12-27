@@ -72,7 +72,7 @@ impl ConnectState {
         let origin = if saved.iter().any(|profile| profile.network_id == selected) {
             DraftOrigin::Saved
         } else {
-            DraftOrigin::New { from: None }
+            DraftOrigin::New { from: None, bouncer: None }
         };
         let state = Self {
             saved,
@@ -89,15 +89,19 @@ impl ConnectState {
             password_edited: false,
             nickserv_edited: false,
             persistence: BTreeMap::new(),
+            bouncers: BTreeMap::new(),
+            bouncer_wait: None,
+            bouncer_notice: String::new(),
+            close_request: false,
         };
         debug_assert!(state.origin_consistent());
         state
     }
 
-    /// Whether the origin says what the saved networks say: the draft is new exactly when its
-    /// network is not saved.
+    /// Whether the origin says what the networks say: the draft is new exactly when its
+    /// network is neither saved nor on a bouncer.
     pub(super) fn origin_consistent(&self) -> bool {
-        matches!(self.origin, DraftOrigin::New { .. }) != self.is_saved(&self.selected)
+        matches!(self.origin, DraftOrigin::New { .. }) != self.is_known(&self.selected)
     }
 
     /// Whether no saved network is complete, so the sheet stays up until one is
@@ -126,6 +130,9 @@ impl ConnectState {
 
     /// The credential sentence under the form for the selected network (`credentialStatus`).
     pub fn credential_status(&self) -> String {
+        if self.behind().is_some() {
+            return self.bouncer_password_status();
+        }
         let states = self.secret_states();
         let password = SecretSlot {
             noun: "password",
@@ -145,7 +152,10 @@ impl ConnectState {
     /// The name of an unsaved draft network, while the sheet holds it. `None` for a saved
     /// network or an unknown id, which the controller names.
     pub fn draft_name(&self, network_id: &str) -> Option<String> {
-        if self.is_saved(network_id) || self.draft.network_id != network_id {
+        if self.is_saved(network_id)
+            || self.draft.network_id != network_id
+            || self.behind().is_some()
+        {
             return None;
         }
         let name = self.draft.resolved_name();
@@ -255,13 +265,19 @@ impl ConnectState {
             ConnectField::Username => &self.draft.username,
             ConnectField::RealName => &self.draft.realname,
             ConnectField::Autojoin => &self.draft.autojoin,
+            ConnectField::Account => &self.draft.account,
+            ConnectField::BouncerNetwork => &self.draft.bouncer_network,
             ConnectField::ServerPassword => self.draft.password.expose(),
             ConnectField::NickServPassword => self.draft.nickserv_password.expose(),
         }
     }
 
-    /// Stores what the user typed in a field. Nothing is saved until Apply.
+    /// Stores what the user typed in a field. Nothing is saved until Apply. Ignored while a
+    /// bouncer works on the draft.
     pub fn set_text(&mut self, field: ConnectField, value: &str) {
+        if self.bouncer_wait.is_some() {
+            return;
+        }
         let value = value.to_string();
         match field {
             ConnectField::Name => self.draft.name = value,
@@ -271,6 +287,8 @@ impl ConnectState {
             ConnectField::Username => self.draft.username = value,
             ConnectField::RealName => self.draft.realname = value,
             ConnectField::Autojoin => self.draft.autojoin = value,
+            ConnectField::Account => self.draft.account = value,
+            ConnectField::BouncerNetwork => self.draft.bouncer_network = value,
             ConnectField::ServerPassword => {
                 // Emptying a held secret is refused: forget is the only clearing path
                 // (`IrcConnection::setPassword`). Same value is a no-op so empty→empty
@@ -301,6 +319,9 @@ impl ConnectState {
     /// True for a saved network when that slot may still be in the keychain (`Available` or a
     /// failed remove's `Error`, like Qt's `mayBeStored`) or the draft still holds text.
     pub fn can_forget(&self, slot: Secret) -> bool {
+        if self.behind().is_some() {
+            return slot == Secret::Password && self.can_forget_bouncer_password();
+        }
         if !self.is_saved(&self.selected) {
             return false;
         }
@@ -320,6 +341,10 @@ impl ConnectState {
     /// [`Self::apply_forget_result`]. Returns the selected saved network's id so the shell can
     /// delete the keychain entry. No-op when the slot is already empty and Missing.
     pub fn forget(&mut self, slot: Secret) -> Option<String> {
+        if self.behind().is_some() {
+            self.forget_bouncer_password();
+            return None;
+        }
         let states = self.secret_states();
         let (empty, missing) = match slot {
             Secret::Password => (
@@ -387,7 +412,9 @@ impl ConnectState {
     }
 
     pub fn set_tls(&mut self, on: bool) {
-        self.draft.tls = on;
+        if self.bouncer_wait.is_none() {
+            self.draft.tls = on;
+        }
     }
 
     pub fn connect_on_startup(&self) -> bool {
@@ -403,12 +430,13 @@ impl ConnectState {
     pub fn phase(&self) -> DraftPhase {
         match self.origin {
             DraftOrigin::New { .. } => DraftPhase::Added,
-            DraftOrigin::Saved => match self
-                .saved
-                .iter()
-                .find(|profile| profile.network_id == self.selected)
-            {
-                Some(saved) if saved.normalized() == self.draft.normalized() => DraftPhase::Clean,
+            DraftOrigin::Saved => match self.known_profile(&self.selected) {
+                Some(saved)
+                    if saved.normalized() == self.draft.normalized()
+                        && !self.forgets_bouncer_password() =>
+                {
+                    DraftPhase::Clean
+                }
                 _ => DraftPhase::Dirty,
             },
         }
@@ -421,34 +449,38 @@ impl ConnectState {
 
     /// Why Apply is refused, or `None` when the draft can be applied.
     pub fn problem(&self) -> Option<Problem> {
+        if self.behind().is_some() {
+            return self.bouncer_network_problem();
+        }
         self.draft.problem()
     }
 
-    /// The rail, in order: the saved networks, then an unsaved draft.
+    /// The rail, in order: each saved network with its bouncer's networks under it, then an
+    /// unsaved draft.
     pub fn rows(&self) -> Vec<RailRow> {
-        let mut rows: Vec<RailRow> = self
-            .saved
-            .iter()
-            .map(|profile| {
-                let shown = if profile.network_id == self.selected {
-                    &self.draft
-                } else {
-                    profile
-                };
-                RailRow {
-                    network_id: profile.network_id.clone(),
-                    label: roster_label(shown, &self.saved),
-                    stored: true,
-                    selected: profile.network_id == self.selected,
-                    icon_color: shown.icon_color,
-                }
-            })
-            .collect();
-        if !self.selected.is_empty() && !self.is_saved(&self.selected) {
+        let mut rows = Vec::new();
+        for profile in &self.saved {
+            let selected = profile.network_id == self.selected;
+            let shown = if selected { &self.draft } else { profile };
+            rows.push(RailRow {
+                network_id: profile.network_id.clone(),
+                label: roster_label(shown, &self.saved),
+                stored: true,
+                behind_bouncer: false,
+                selected,
+                icon_color: shown.icon_color,
+            });
+            rows.extend(self.bouncer_rows(&profile.network_id));
+        }
+        if !self.selected.is_empty()
+            && !self.is_saved(&self.selected)
+            && self.behind().is_none()
+        {
             rows.push(RailRow {
                 network_id: self.selected.clone(),
                 label: roster_label(&self.draft, &self.saved),
                 stored: false,
+                behind_bouncer: false,
                 selected: true,
                 icon_color: self.draft.icon_color,
             });
@@ -458,13 +490,14 @@ impl ConnectState {
 
     /// Whether Add (Ctrl+N) can run: the selection is saved and has no edits.
     pub fn can_add(&self) -> bool {
-        self.phase() == DraftPhase::Clean
+        self.phase() == DraftPhase::Clean && self.bouncer_wait.is_none()
     }
 
-    /// Whether Remove can run on the selection: any saved network can go. The shell
-    /// moves the window to what is left, and the last one starts the sheet over.
+    /// Whether Remove can run on the selection: any saved network can go, and so can one
+    /// on a bouncer. The shell moves the window to what is left, and the last saved one
+    /// starts the sheet over. Not while a bouncer works on the draft.
     pub fn can_remove(&self) -> bool {
-        self.is_saved(&self.selected)
+        self.is_known(&self.selected) && self.bouncer_wait.is_none()
     }
 
     /// Selects a saved network (Qt `select` through `selectSheetNetwork`). It is
@@ -473,7 +506,11 @@ impl ConnectState {
     /// the selection moved.
     pub fn select(&mut self, network_id: &str) -> bool {
         self.remove_armed = false;
-        if network_id.is_empty() || network_id == self.selected || !self.is_saved(network_id) {
+        if network_id.is_empty()
+            || network_id == self.selected
+            || !self.is_known(network_id)
+            || self.bouncer_wait.is_some()
+        {
             return false;
         }
         if self.dirty() {
@@ -530,18 +567,24 @@ impl ConnectState {
         let id = self.fresh_network_id();
         let mut profile = Profile::blank(&id);
         profile.icon_color = self.first_free_icon_color();
+        self.enter_new(profile, None);
+        true
+    }
+
+    /// Selects `profile` as a new draft, on `bouncer` when that names one. The Name field is
+    /// asked for focus.
+    pub(super) fn enter_new(&mut self, profile: Profile, bouncer: Option<String>) {
         self.origin = DraftOrigin::New {
-            from: Some(self.selected.clone()),
+            from: Some(std::mem::replace(&mut self.selected, profile.network_id.clone())),
+            bouncer,
         };
         self.draft = profile;
         self.password_edited = false;
         self.nickserv_edited = false;
-        self.selected = id;
         self.tab = ConnectTab::Connection;
         self.settle();
         self.focus_request = Some(Stop::Field(ConnectField::Name));
         debug_assert!(self.origin_consistent());
-        true
     }
 
     /// Discard. An unsaved draft is dropped and the sheet returns to
@@ -550,9 +593,9 @@ impl ConnectState {
     pub fn discard(&mut self) {
         self.settle();
         let back_to = match &self.origin {
-            DraftOrigin::New { from } => from
+            DraftOrigin::New { from, .. } => from
                 .clone()
-                .filter(|id| self.is_saved(id))
+                .filter(|id| self.is_known(id))
                 .or_else(|| self.saved.first().map(|profile| profile.network_id.clone())),
             DraftOrigin::Saved => Some(self.selected.clone()),
         };
@@ -649,6 +692,7 @@ impl ConnectState {
             .position(|profile| profile.network_id == removed)
             .unwrap_or(0);
         self.saved.remove(index);
+        self.bouncers.remove(&removed);
         if self.saved.is_empty() {
             // The last network is gone: the sheet starts over as on a first run.
             let first_run = Self::first_run();
@@ -689,14 +733,10 @@ impl ConnectState {
         ];
         match self.tab {
             ConnectTab::Connection => {
-                stops.extend(
-                    self.rows()
-                        .into_iter()
-                        .map(|row| Stop::Network(row.network_id)),
-                );
-                if self.can_add() {
-                    stops.push(Stop::AddNetwork);
-                }
+                // A bouncer's network has fewer fields: the bouncer keeps its channels, and
+                // our login is the bouncer's own.
+                let behind = self.behind().is_some();
+                stops.extend(self.rail_stops());
                 stops.push(Stop::ShortcutsHint);
                 stops.extend(
                     [ConnectField::Name, ConnectField::Host, ConnectField::Port].map(Stop::Field),
@@ -707,12 +747,22 @@ impl ConnectState {
                         ConnectField::Nick,
                         ConnectField::Username,
                         ConnectField::RealName,
-                        ConnectField::Autojoin,
                     ]
                     .map(Stop::Field),
                 );
-                stops.push(Stop::ConnectOnStartup);
-                for field in [ConnectField::ServerPassword, ConnectField::NickServPassword] {
+                let login = if behind {
+                    &[ConnectField::ServerPassword][..]
+                } else {
+                    stops.push(Stop::Field(ConnectField::Autojoin));
+                    stops.push(Stop::ConnectOnStartup);
+                    &[
+                        ConnectField::Account,
+                        ConnectField::BouncerNetwork,
+                        ConnectField::ServerPassword,
+                        ConnectField::NickServPassword,
+                    ]
+                };
+                for &field in login {
                     if field.help().is_some() {
                         stops.push(Stop::FieldHelp(field));
                     }
@@ -769,16 +819,24 @@ impl ConnectState {
         })
     }
 
-    /// The Up and Down stops of the network rail: each saved row, then the Add row
-    /// when it shows. Up and Down move focus along this list and stop at its ends
-    /// . They never change the selection.
+    /// The Up and Down stops of the network rail, in the order they are drawn: each row, with
+    /// an add row after each bouncer's networks, then the Add row. The add rows leave while
+    /// nothing can be added. Up and Down move focus along this list and stop at its ends.
+    /// They never change the selection.
     pub fn rail_stops(&self) -> Vec<Stop> {
-        let mut stops: Vec<Stop> = self
-            .rows()
-            .into_iter()
-            .map(|row| Stop::Network(row.network_id))
-            .collect();
-        if self.can_add() {
+        let can_add = self.can_add();
+        let mut stops = Vec::new();
+        let mut open: Option<String> = None;
+        for row in self.rows() {
+            if !row.behind_bouncer {
+                stops.extend(open.take().map(Stop::AddBouncerNetwork));
+                open = (can_add && self.bouncers.contains_key(&row.network_id))
+                    .then(|| row.network_id.clone());
+            }
+            stops.push(Stop::Network(row.network_id));
+        }
+        stops.extend(open.map(Stop::AddBouncerNetwork));
+        if can_add {
             stops.push(Stop::AddNetwork);
         }
         stops
@@ -804,9 +862,9 @@ impl ConnectState {
     }
 
     /// The field focus starts on when the sheet opens: Nick when it is empty
-    /// otherwise Name.
+    /// otherwise Name. A bouncer's network can go without a nick, so it starts on Name.
     pub fn initial_focus(&self) -> Stop {
-        if self.draft.nick.is_empty() {
+        if self.draft.nick.is_empty() && self.behind().is_none() {
             Stop::Field(ConnectField::Nick)
         } else {
             Stop::Field(ConnectField::Name)
@@ -845,20 +903,19 @@ impl ConnectState {
     }
 
     /// The draft is settled: nothing is armed and no refused switch is still noticed.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.remove_armed = false;
         self.rail_armed = None;
         self.switch_refused = false;
+        self.bouncer_wait = None;
+        self.bouncer_notice.clear();
     }
 
-    /// Loads a saved network into the draft and selects it. Secrets are dropped.
-    fn enter_saved(&mut self, network_id: &str) {
-        if let Some(profile) = self
-            .saved
-            .iter()
-            .find(|profile| profile.network_id == network_id)
-        {
-            self.draft = profile.clone();
+    /// Loads a saved network, or one on a bouncer, into the draft and selects it. Secrets are
+    /// dropped.
+    pub(super) fn enter_saved(&mut self, network_id: &str) {
+        if let Some(profile) = self.known_profile(network_id) {
+            self.draft = profile;
             self.selected = network_id.to_string();
             self.origin = DraftOrigin::Saved;
             self.password_edited = false;

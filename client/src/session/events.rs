@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 
+use crate::irc::bouncer::BouncerNetwork;
 use crate::irc::capability::IrcCapabilitySet;
 use crate::irc::message::IrcMessage;
 
@@ -161,6 +162,17 @@ pub enum SessionEvent {
         network_id: String,
         channels: Vec<String>,
         keys: BTreeMap<String, String>,
+    },
+    /// The whole list of networks the login offers, from a connection bound to none of them.
+    /// Sent for a full listing and for every later change, never because a connection ended.
+    BouncerNetworksChanged {
+        network_id: String,
+        networks: Vec<BouncerNetwork>,
+    },
+    /// The bouncer answered `Session::edit_bouncer`: the network's id, or why the change failed.
+    BouncerEditFinished {
+        network_id: String,
+        outcome: Result<String, String>,
     },
     /// A MARKREAD or READ line. `marker` is `None` for `*` or a bare target.
     ReadMarkerReceived {

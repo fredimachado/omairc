@@ -51,6 +51,7 @@ impl Shell {
     /// as Qt's is, so the sheet opens on the network that was being edited.
     fn present_connect(&mut self, network_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.connect_open;
+        self.sync_connect_bouncers();
         self.connect.select(network_id);
         if !was_open {
             let first = self.connect.initial_focus();
@@ -102,6 +103,10 @@ impl Shell {
         if !self.chord_live(Chord::ConnectApply, window, cx) {
             return;
         }
+        if self.connect.behind().is_some() {
+            self.connect_apply_to_bouncer(window, cx);
+            return;
+        }
         let edits = SecretEdits {
             password: self.connect.secret_edit(Secret::Password),
             nickserv: self.connect.secret_edit(Secret::NickServ),
@@ -120,7 +125,8 @@ impl Shell {
             let started = self
                 .controller
                 .connect_allowed_after_save(&applied_profile, &saved)
-                && self.controller.start(&network_id);
+                && (self.controller.start(&network_id)
+                    || self.controller.connects_after_keychain(&network_id));
             let close =
                 self.connect
                     .record_apply(saved.status, saved.password, saved.nickserv, started);
@@ -134,9 +140,10 @@ impl Shell {
     }
 
     /// Whether the selected network's session can be stopped, so the footer offers
-    /// Disconnect. The controller answers it, so the sheet never holds a copy.
+    /// Disconnect. The controller answers it, so the sheet never holds a copy. A bouncer's
+    /// networks go with the bouncer.
     pub fn connect_disconnectable(&self) -> bool {
-        self.controller.can_disconnect(self.connect.selected())
+        self.connect.behind().is_none() && self.controller.can_disconnect(self.connect.selected())
     }
 
     /// The Disconnect button. It stops the selected network's
@@ -174,15 +181,21 @@ impl Shell {
         if !self.chord_live(Chord::ConnectRemove, window, cx) {
             return;
         }
+        if self.connect.behind().is_some() {
+            self.connect_remove_from_bouncer(cx);
+            return;
+        }
         let network_id = self.connect.selected().to_owned();
-        let was_status = self.status_network().as_deref() == Some(network_id.as_str());
+        let was_status = self
+            .status_network()
+            .is_some_and(|shown| self.controller.profile_network(&shown) == network_id);
         let outcome = {
             let controller = &mut self.controller;
             self.connect
                 .remove_with_forget(|id| controller.forget_network(id))
         };
         if let RemoveOutcome::Removed(_) = outcome {
-            self.after_network_removed(&network_id, was_status, window, cx);
+            self.after_network_removed(was_status, window, cx);
         }
         cx.notify();
     }
@@ -212,14 +225,13 @@ impl Shell {
         if !self.chord_live(chord, window, cx) {
             return;
         }
-        let on_rail = matches!(
-            self.connect_focused(window),
-            Some(Stop::Network(_) | Stop::AddNetwork)
-        );
+        let focused = self.connect_focused(window);
+        let on_rail = focused.as_ref().is_some_and(Stop::on_rail);
         let Some(target) = self.connect.walk_network(delta) else {
             return;
         };
-        if on_rail {
+        // A bouncer's network has fewer fields, so the one that had focus can be gone.
+        if on_rail || (focused.is_some() && self.connect_focused(window).is_none()) {
             self.focus_connect(Stop::Network(target), window, cx);
         } else {
             self.reveal_connect(&Stop::Network(target));
@@ -277,7 +289,7 @@ impl Shell {
         {
             self.connect_ui.rail_scroll.scroll_to_item(index);
         }
-        if let Some(row) = form_row_of(stop) {
+        if let Some(row) = form_row_of(stop, self.connect.behind().is_some()) {
             self.connect_ui.form_scroll.scroll_to_item(row);
         }
     }
@@ -298,6 +310,9 @@ impl Shell {
                 self.focus_connect(Stop::Network(network_id), window, cx);
             }
             Stop::AddNetwork => self.connect_add(window, cx),
+            Stop::AddBouncerNetwork(bouncer) => {
+                self.connect.add_to_bouncer(&bouncer);
+            }
             Stop::ShortcutsHint => self.toggle_shortcuts(window, cx),
             Stop::Tls => {
                 let on = !self.connect.tls();
@@ -367,6 +382,7 @@ impl Shell {
             Some(
                 stop @ (Stop::Tab(_)
                 | Stop::AddNetwork
+                | Stop::AddBouncerNetwork(_)
                 | Stop::ShortcutsHint
                 | Stop::Remove
                 | Stop::Discard
@@ -519,14 +535,10 @@ impl Shell {
     /// left, and Status goes back to the conversation. Focus stays in Connect.
     fn after_network_removed(
         &mut self,
-        network_id: &str,
         was_status: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar.focus.as_deref() == Some(network_id) {
-            self.sidebar.focus = None;
-        }
         // The controller dropped the selection with the network. The first row left takes
         // it. With no conversation anywhere, the first network left shows its Status, and
         // with no network left the window is as on a first run.

@@ -70,10 +70,11 @@ pub(crate) fn build_network_headers(
                 .nick_facts(&id)
                 .get(&nick)
                 .and_then(|facts| facts.avatar.clone());
+            let owner = controller.profile_network(&id);
             let icon_color = connect
                 .saved()
                 .iter()
-                .find(|profile| profile.network_id == id)
+                .find(|profile| profile.network_id == owner)
                 .and_then(|profile| profile.icon_color);
             NetworkHeader {
                 name: controller.network_name(&id),

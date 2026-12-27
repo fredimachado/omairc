@@ -71,16 +71,19 @@ type sessionRecordedAutojoin struct {
 // sessionTestHandler records every Handler callback, standing in for the
 // Signal-recording + StatusCollector helpers of the fixture.
 type sessionTestHandler struct {
-	states     []SessionState
-	errors     []sessionRecordedError
-	registered int
-	messages   []irc.Message
-	batches    []irc.HistoryBatch
-	status     []irc.StatusEntry
-	caps       []irc.CapabilitySet
-	labels     []string
-	reconnects []sessionRecordedReconnect
-	autojoins  []sessionRecordedAutojoin
+	bouncerLists [][]irc.BouncerNetwork
+	states       []SessionState
+	errors       []sessionRecordedError
+	registered   int
+	messages     []irc.Message
+	batches      []irc.HistoryBatch
+	status       []irc.StatusEntry
+	caps         []irc.CapabilitySet
+	labels       []string
+	reconnects   []sessionRecordedReconnect
+	autojoins    []sessionRecordedAutojoin
+	// bouncerAnswers is each BouncerEditFinished as netid|reason.
+	bouncerAnswers []string
 
 	// reconnectLimit, when positive, stops the owning session once that many
 	// reconnects have been scheduled (mirrors FixtureOptions).
@@ -135,6 +138,14 @@ func (h *sessionTestHandler) RequestLabelFinished(networkID, requestLabel string
 
 func (h *sessionTestHandler) AutojoinChannelsChanged(networkID string, channels []string, keys map[string]string) {
 	h.autojoins = append(h.autojoins, sessionRecordedAutojoin{networkID, channels, keys})
+}
+
+func (h *sessionTestHandler) BouncerNetworksChanged(networkID string, networks []irc.BouncerNetwork) {
+	h.bouncerLists = append(h.bouncerLists, networks)
+}
+
+func (h *sessionTestHandler) BouncerEditFinished(networkID, netID, reason string) {
+	h.bouncerAnswers = append(h.bouncerAnswers, netID+"|"+reason)
 }
 
 func (h *sessionTestHandler) ReadMarkerReceived(networkID, target string, marker *time.Time) {}

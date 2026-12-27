@@ -159,6 +159,32 @@ func Nick(nickname string) (string, error) {
 	return Line("NICK " + nickname)
 }
 
+// BouncerBind builds BOUNCER BIND <netid>, which ties an unregistered connection
+// to one network.
+func BouncerBind(netID string) (string, error) {
+	if !isSingleField(netID) {
+		return "", ErrorInvalidField
+	}
+	return Line("BOUNCER BIND " + netID)
+}
+
+// BouncerEditLine builds the line that adds, changes or removes one of the
+// bouncer's networks. The attributes are encoded, so they hold no space and stay
+// one parameter.
+func BouncerEditLine(edit BouncerEdit) (string, error) {
+	command := "BOUNCER " + edit.Subcommand
+	if edit.Subcommand != BouncerAdd {
+		if !isSingleField(edit.NetID) {
+			return "", ErrorInvalidField
+		}
+		command += " " + edit.NetID
+	}
+	if edit.Subcommand != BouncerDelete {
+		command += " " + edit.Attributes.encoded()
+	}
+	return Line(command)
+}
+
 // User builds the USER line with the fixed "8 *:realname" shape.
 func User(username, realname string) (string, error) {
 	if !isSingleField(username) || realname == "" || containsForbidden(realname) {

@@ -59,6 +59,13 @@ impl Shell {
         if connect_synced {
             self.sync_connect_inputs(cx);
         }
+        self.drain_bouncer_answers(&surfaces);
+        // A network can leave the sidebar under the header focus: removed here, or on its bouncer.
+        if let Some(focus) = &self.sidebar.focus {
+            if !self.controller.network_order().contains(focus) {
+                self.sidebar.focus = None;
+            }
+        }
         self.sync_view(cx);
         self.sync_channel_list_sheet(cx);
         let status = self.status_showing();

@@ -146,6 +146,13 @@ type Handler interface {
 	RequestLabelFinished(networkID, requestLabel string)
 	AutojoinChannelsChanged(networkID string, channels []string, keys map[string]string)
 	ReadMarkerReceived(networkID, target string, marker *time.Time)
+	// BouncerNetworksChanged reports the whole list of networks the login
+	// offers, from a connection bound to none of them. It is sent for a full
+	// listing and for every later change, never because a connection ended.
+	BouncerNetworksChanged(networkID string, networks []irc.BouncerNetwork)
+	// BouncerEditFinished reports how a change sent with EditBouncer ended:
+	// netID is the changed network, or reason says why nothing changed.
+	BouncerEditFinished(networkID, netID, reason string)
 }
 
 // ReachabilitySource reports when the host's network becomes reachable again
@@ -236,6 +243,9 @@ type openBatch struct {
 	hasHistoryRequest  bool
 	// multiline holds the lines of a draft/multiline batch until it closes.
 	multiline *multilineBuffer
+	// bouncer is the full listing a soju.im/bouncer-networks batch builds, held
+	// until it closes.
+	bouncer *irc.BouncerNetworks
 }
 
 // pushCollected adds one line to the replay this root collects. Playback and
@@ -282,6 +292,16 @@ type Session struct {
 	capabilities          *irc.CapabilityNegotiation
 	metadataCapability    irc.MetadataCapability
 	publishedCapabilities irc.CapabilitySet
+	// bouncerNetworks is what this connection was told about the login's networks.
+	bouncerNetworks irc.BouncerNetworks
+	// bouncerListed is whether this connection got a full listing. Until then
+	// the table can be partial.
+	bouncerListed bool
+	// bouncerBound is whether this connection sent BOUNCER BIND.
+	bouncerBound bool
+	// bouncerEdit is the change to the login's networks that waits for the
+	// bouncer's answer.
+	bouncerEdit *irc.BouncerEdit
 
 	typing typingPublisher
 
@@ -336,6 +356,7 @@ type Session struct {
 	registrationTimer Timer
 	pingTimer         Timer
 	labelTimer        Timer
+	bouncerEditTimer  Timer
 
 	// deferred holds work to run after the mutex is released. Guarded by mu.
 	deferred []sessionAction
@@ -476,6 +497,14 @@ func (s *Session) NetworkID() string { return s.config.NetworkID }
 
 // Name returns the resolved display name.
 func (s *Session) Name() string { return s.config.resolvedName() }
+
+// SetName renames the network without touching the connection. The roster
+// reads Name, so a renamed profile shows at once and stays connected.
+func (s *Session) SetName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.config.Name = name
+}
 
 // Host returns the configured host.
 func (s *Session) Host() string { return s.config.Host }
@@ -1309,6 +1338,8 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 		return
 	}
 
+	message = s.withoutRefusedPasswordLocked(message)
+
 	// With invite-notify an INVITE can name someone else. Only one to us is a
 	// pending invite, or a bare /join would follow another user's invite.
 	if message.Command == "INVITE" && len(message.Params) >= 2 &&
@@ -1334,6 +1365,10 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 	s.applyISupportLocked(message)
 	if message.Command == "376" || message.Command == "422" {
 		s.features.MarkCaseMappingKnown()
+		// With the notify cap the server lists the networks unasked.
+		if !s.capabilities.Enabled().Contains(irc.CapabilityBouncerNetworksNotify) {
+			s.requestBouncerListingLocked()
+		}
 	}
 
 	if message.Command == "BATCH" {
@@ -1345,6 +1380,12 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 	}
 
 	if message.Command == "ACK" {
+		s.finishRequestLabelLocked(tagValue(message, "label"))
+		return
+	}
+
+	if message.Command == "BOUNCER" {
+		s.handleBouncerLocked(message)
 		s.finishRequestLabelLocked(tagValue(message, "label"))
 		return
 	}
@@ -1486,9 +1527,13 @@ func (s *Session) handleMessageLocked(message irc.Message) {
 		}
 	}
 
+	if s.failRefusedBindLocked(message) {
+		return
+	}
 	if message.Command == "FAIL" {
 		s.handleChatHistoryFailLocked(message)
 		s.handleReadMarkerFailLocked(message)
+		s.handleBouncerFailLocked(message)
 	}
 	if message.Command == "366" && len(message.Params) >= 2 {
 		s.probeChannelAwayLocked(parameter(message, 1))
@@ -1538,6 +1583,7 @@ func (s *Session) setStateLocked(state SessionState) {
 	}
 	if s.sessionState == StateRegistered && state != StateRegistered {
 		s.pendingInvite = nil
+		s.finishBouncerEditLocked("", EditCutOffMessage)
 	}
 	s.sessionState = state
 	s.emit(func(handler Handler) { handler.StateChanged(s.config.NetworkID, state) })
@@ -1596,6 +1642,9 @@ func (s *Session) endCapabilityNegotiationLocked() {
 		return
 	}
 	if !s.registrationSent || !s.capabilities.Settled() || s.saslPending {
+		return
+	}
+	if !s.bindBouncerNetworkLocked() {
 		return
 	}
 	s.capabilityNegotiationEnded = true
@@ -1744,6 +1793,10 @@ func (s *Session) handleWelcomeLocked(message irc.Message) {
 	if s.saslMechanism == kSaslScramSha256 && !s.saslSucceeded &&
 		(s.saslPending || s.sessionState == StateSasl || s.saslExchangeStarted) {
 		s.failLocked(ErrorAuthentication, "SASL authentication failed", false)
+		return
+	}
+
+	if s.failIfUnboundLocked() {
 		return
 	}
 
@@ -1905,6 +1958,9 @@ func (s *Session) handleCapLocked(message irc.Message) {
 		if !s.capabilities.Enabled().Contains(irc.CapabilityMemberMetadata) {
 			s.metadataCapability = irc.MetadataCapability{}
 		}
+		if !s.bouncerEnabledLocked() {
+			s.forgetBouncerNetworksLocked()
+		}
 		if !s.replayEnabledLocked(irc.HistoryChat) {
 			s.abandonHistoryRequestsLocked()
 		}
@@ -1938,6 +1994,9 @@ func (s *Session) handleCapLocked(message irc.Message) {
 		}
 		if s.sessionState == StateRegistered {
 			s.subscribeToMemberMetadataLocked()
+			if granted.Contains(irc.CapabilityBouncerNetworks) {
+				s.requestBouncerListingLocked()
+			}
 		}
 		s.endCapabilityNegotiationLocked()
 		return
@@ -2110,6 +2169,9 @@ func (s *Session) handleBatchLocked(message irc.Message) {
 		if strings.EqualFold(batchType, irc.MultilineType) {
 			s.openMultilineLocked(frame, message)
 		}
+		if s.isBouncerListingLocked(batchType) {
+			frame.bouncer = &irc.BouncerNetworks{}
+		}
 		if frame.replayRoot == reference {
 			frame.hasKind = hasKind
 			if hasKind {
@@ -2159,6 +2221,10 @@ func (s *Session) closeBatchLocked(reference string) {
 	}
 	if frame.multiline != nil {
 		s.finishMultilineLocked(frame.replayRoot, frame.multiline)
+		return
+	}
+	if frame.bouncer != nil {
+		s.takeBouncerListingLocked(*frame.bouncer)
 		return
 	}
 	if frame.replayRoot == reference && frame.hasKind && frame.kind == irc.HistoryTargets {
@@ -2229,6 +2295,10 @@ func (s *Session) captureInBatchLocked(message irc.Message) bool {
 	found, ok := s.openBatches[batch]
 	if !ok {
 		return false
+	}
+	if found.bouncer != nil && message.Command == "BOUNCER" {
+		found.bouncer.Apply(message)
+		return true
 	}
 	if found.replayRoot == "" {
 		return false
@@ -2688,7 +2758,9 @@ func (s *Session) handleChatHistoryFailLocked(message irc.Message) {
 }
 
 func (s *Session) recordAutojoinLocked(channel string, joined bool) {
-	if channel == "" {
+	// A connection bound to a bouncer network records none: the bouncer keeps
+	// the channels and joins them for us.
+	if channel == "" || s.config.BouncerNetID != "" {
 		return
 	}
 
@@ -3076,6 +3148,8 @@ func (s *Session) resetForConnectionLocked() {
 	// high-water and stays until a separate reconnect ledger reset.
 	s.readMarkerSlots = nil
 	s.metadataCapability = irc.MetadataCapability{}
+	s.forgetBouncerNetworksLocked()
+	s.bouncerBound = false
 	s.typing.reset()
 	s.publishCapabilitiesLocked()
 }
@@ -3342,10 +3416,7 @@ func serverSentenceOr(message irc.Message, channelTypes, fallback string) string
 	if !ok {
 		return fallback
 	}
-	if !irc.AllowsTranscript(reason, channelTypes) {
-		return fallback
-	}
-	if _, replaced := irc.RedactPreviewLine(reason, channelTypes); replaced {
+	if !irc.AllowsSentence(reason, channelTypes) {
 		return fallback
 	}
 	return reason

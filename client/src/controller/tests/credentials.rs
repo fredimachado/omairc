@@ -355,6 +355,31 @@ fn apply_on_an_unchanged_profile_reuses_the_session() {
 }
 
 #[test]
+fn apply_keeps_the_session_when_only_the_name_colour_or_startup_change() {
+    let (mut controller, loopbacks, profile) = applied_controller();
+    assert!(controller.start(NET));
+    let first = loopbacks.get(NET);
+    let renamed = Profile {
+        name: "A new name".to_owned(),
+        icon_color: Some(profile.icon_color.map_or(1, |color| color + 1)),
+        connect_on_startup: !profile.connect_on_startup,
+        ..profile
+    };
+    controller.save_profile(renamed, SecretEdits::default());
+    assert!(controller.start(NET));
+    assert!(
+        Rc::ptr_eq(&first, &loopbacks.get(NET)),
+        "the session uses none of them, so it is kept"
+    );
+    assert_eq!(loopbacks.opened(), 1, "no second transport");
+    assert_eq!(
+        controller.network_name(NET),
+        "A new name",
+        "the new name shows"
+    );
+}
+
+#[test]
 fn apply_rebuilds_the_session_when_the_profile_or_the_secret_changes() {
     let (mut controller, loopbacks, profile) = applied_controller();
     assert!(controller.start(NET));

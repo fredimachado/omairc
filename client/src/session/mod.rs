@@ -9,6 +9,7 @@
 
 pub mod autojoin;
 pub mod batch;
+pub mod bouncer;
 pub mod caps;
 pub mod clock;
 pub mod config;

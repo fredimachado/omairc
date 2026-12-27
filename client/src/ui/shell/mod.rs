@@ -7,6 +7,7 @@ pub mod actions;
 pub mod avatars;
 pub mod commands;
 pub mod connect;
+mod connectbouncer;
 pub mod drafts;
 pub mod fileupload;
 pub mod find;
@@ -409,6 +410,7 @@ impl Render for Shell {
         // Window focus and minimize/hide drive the unread rules. The observers need the
         // window, so they are registered here, once.
         self.watch_window_activity(window, cx);
+        self.settle_connect_bouncers(window, cx);
 
         let disconnectable = self.connect_disconnectable();
         // Connect's focus. The stops on the showing tab get their handles, then the focus
@@ -432,10 +434,7 @@ impl Render for Shell {
             if let Some(stop) = &connect_focused {
                 self.connect.set_focus(Some(stop.clone()));
             }
-            if !matches!(
-                connect_focused,
-                Some(Stop::Network(_) | Stop::AddNetwork)
-            ) {
+            if !connect_focused.as_ref().is_some_and(Stop::on_rail) {
                 self.connect.rail_left();
             }
             self.sync_connect_inputs(cx);

@@ -25,6 +25,8 @@ type NetworkRow struct {
 	DisplayName string
 	Stored      bool
 	Selected    bool
+	// BehindBouncer marks a bouncer's network, which sits under the bouncer.
+	BehindBouncer bool
 }
 
 // draftSecret is the in-memory secret state for one network's password or
@@ -79,12 +81,25 @@ type Connection struct {
 	draft             NetworkProfile
 	selectedNetworkID string
 	addedFrom         string
+	// addedTo is the bouncer the unsaved draft is being added to, or "".
+	addedTo string
+	// bouncerWait is the change to a bouncer's network that waits for its answer.
+	// The form is locked meanwhile.
+	bouncerWait *bouncerWait
+	// bouncerNotice is why the last change to a bouncer's network failed. It is
+	// cleared with the draft.
+	bouncerNotice string
+	sheetRequest  SheetRequest
 
 	secrets         map[string]*draftSecret
 	nickServSecrets map[string]*draftSecret
 	applied         map[string]appliedSession
 
 	persistenceMessages map[string]string
+
+	// bouncerRestarts names the bouncer profiles that were started afresh, so
+	// their next list starts every network.
+	bouncerRestarts map[string]bool
 
 	// lastPersistence and lastCredential remember the last published value so
 	// an OnPersistenceChanged / OnCredentialChanged wake-up only fires when the
@@ -108,6 +123,7 @@ func New(ctrl *controller.Controller, factory TransportFactory) *Connection {
 		nickServSecrets:     make(map[string]*draftSecret),
 		applied:             make(map[string]appliedSession),
 		persistenceMessages: make(map[string]string),
+		bouncerRestarts:     make(map[string]bool),
 	}
 	connection.draft = SuggestedProfile()
 	connection.selectedNetworkID = connection.draft.NetworkID
@@ -334,6 +350,10 @@ func (c *Connection) SetAutojoin(channels string) {
 // stored secret exists to clear, mirroring IrcConnection::setPassword.
 func (c *Connection) SetPassword(password string) {
 	secret := c.passwordSecret(c.selectedNetworkID)
+	if c.Behind() != "" {
+		c.setBouncerPassword(secret, password)
+		return
+	}
 	if password == "" {
 		if !secret.saved {
 			return
@@ -390,8 +410,11 @@ func (c *Connection) SetNickServPassword(password string) {
 }
 
 // PasswordSet reports whether the selected network has an in-memory password.
+// The password of a bouncer's network is never read back, so a saved one counts
+// too.
 func (c *Connection) PasswordSet() bool {
-	return c.passwordSecret(c.selectedNetworkID).password != ""
+	secret := c.passwordSecret(c.selectedNetworkID)
+	return secret.password != "" || c.Behind() != "" && secret.saved && !secret.edited
 }
 
 // NickServSet reports whether the selected network has an in-memory NickServ
@@ -400,9 +423,10 @@ func (c *Connection) NickServSet() bool {
 	return c.nickServSecret(c.selectedNetworkID).password != ""
 }
 
-// Networks returns the roster rows: every stored profile in stored order, with
-// the draft shown for the selected row, then a non-stored row for the selected
-// draft when it is not stored. It mirrors IrcConnection::rosterRows.
+// Networks returns the roster rows: every stored profile in stored order, each
+// with its bouncer's networks under it and the draft shown for the selected row,
+// then a non-stored row for the selected draft when it is not stored. It mirrors
+// rows (`client/src/model/connect/state.rs`).
 func (c *Connection) Networks() []NetworkRow {
 	rows := make([]NetworkRow, 0, len(c.stored)+1)
 	for _, profile := range c.stored {
@@ -416,8 +440,9 @@ func (c *Connection) Networks() []NetworkRow {
 			Stored:      true,
 			Selected:    profile.NetworkID == c.selectedNetworkID,
 		})
+		rows = append(rows, c.bouncerRows(profile.NetworkID)...)
 	}
-	if !c.isStored(c.selectedNetworkID) && c.selectedNetworkID != "" {
+	if !c.isStored(c.selectedNetworkID) && c.selectedNetworkID != "" && c.Behind() == "" {
 		rows = append(rows, NetworkRow{
 			NetworkID:   c.selectedNetworkID,
 			DisplayName: c.rosterDisplayName(c.draft),
@@ -430,16 +455,29 @@ func (c *Connection) Networks() []NetworkRow {
 
 func (c *Connection) SelectedNetworkID() string { return c.selectedNetworkID }
 
-func (c *Connection) DisplayName() string { return c.rosterDisplayName(c.draft) }
+// DisplayName is the selected network's name as its roster row shows it.
+func (c *Connection) DisplayName() string {
+	for _, row := range c.bouncerRows(c.Behind()) {
+		if row.Selected {
+			return row.DisplayName
+		}
+	}
+	return c.rosterDisplayName(c.draft)
+}
 
 // Problem returns the draft's validation message, or "" when it is complete.
-func (c *Connection) Problem() string { return ProblemText(c.draft.Validate()) }
+func (c *Connection) Problem() string {
+	if c.Behind() != "" {
+		return ProblemText(c.bouncerNetworkProblem())
+	}
+	return ProblemText(c.draft.Validate())
+}
 
 // Dirty reports whether the draft differs from the stored profile it edits, or
 // whether the selection is not stored at all.
 func (c *Connection) Dirty() bool {
-	stored, ok := c.storedProfile(c.selectedNetworkID)
-	if !ok {
+	stored, ok := c.knownProfile(c.selectedNetworkID)
+	if !ok || c.Behind() != "" && c.passwordSecret(c.selectedNetworkID).edited {
 		return true
 	}
 	return !profilesEqual(c.draft.Normalized(), stored.Normalized())
@@ -462,7 +500,7 @@ const (
 // selection and the draft's text, never stored.
 func (c *Connection) DraftPhase() DraftPhase {
 	switch {
-	case !c.isStored(c.selectedNetworkID):
+	case !c.isKnown(c.selectedNetworkID):
 		return DraftAdded
 	case c.Dirty():
 		return DraftDirty
@@ -483,29 +521,31 @@ func (c *Connection) SetupRequired() bool {
 
 // CanAdd reports whether a new draft can be started.
 func (c *Connection) CanAdd() bool {
-	return !c.SetupRequired() && c.isStored(c.selectedNetworkID) && !c.Dirty()
+	return !c.SetupRequired() && c.isKnown(c.selectedNetworkID) && !c.Dirty() && !c.BouncerWaiting()
 }
 
-// CanRemove reports whether the selected network is stored.
+// CanRemove reports whether the selected network is stored, or on its bouncer.
 func (c *Connection) CanRemove() bool {
-	return c.isStored(c.selectedNetworkID)
+	return c.isKnown(c.selectedNetworkID) && !c.BouncerWaiting()
 }
 
-// CanDisconnect reports whether the selected network's session is live.
+// CanDisconnect reports whether the selected network's session is live. A
+// bouncer's networks go with the bouncer.
 func (c *Connection) CanDisconnect() bool {
-	return c.ctrl.SessionIsLive(c.selectedNetworkID)
+	return c.Behind() == "" && c.ctrl.CanDisconnect(c.selectedNetworkID)
 }
 
-// Select activates a stored network, or the current non-stored draft. It is a
-// no-op when empty, already selected, dirty, or neither stored nor the draft.
+// Select activates a stored network or one behind a bouncer, or the current
+// non-stored draft. It is a no-op when empty, already selected, dirty, waiting for
+// a bouncer, or none of those networks.
 func (c *Connection) Select(networkID string) {
 	if networkID == "" || networkID == c.selectedNetworkID {
 		return
 	}
-	if c.Dirty() {
+	if c.Dirty() || c.BouncerWaiting() {
 		return
 	}
-	if !c.isStored(networkID) && networkID != c.draft.NetworkID {
+	if !c.isKnown(networkID) && networkID != c.draft.NetworkID {
 		return
 	}
 	c.selectStored(networkID)
@@ -535,9 +575,13 @@ func (c *Connection) Discard() {
 		dropped := c.selectedNetworkID
 		delete(c.secrets, dropped)
 		delete(c.nickServSecrets, dropped)
+		if c.addedTo == "" && c.isKnown(dropped) {
+			c.selectStored(dropped)
+			return
+		}
 		if len(c.stored) > 0 {
 			returnID := c.addedFrom
-			if !c.isStored(returnID) {
+			if !c.isKnown(returnID) {
 				returnID = c.stored[0].NetworkID
 			}
 			c.selectStored(returnID)
@@ -563,9 +607,14 @@ func (c *Connection) Discard() {
 // a successful preflight, leaves the network in place and records the
 // persistence sentence, mirroring IrcConnection::removeSelected. Profile
 // removal and sidebar preference lists share one settings Sync that must
-// succeed before ForgetNetworkState or credential deletes run.
+// succeed before ForgetNetworkState or credential deletes run. For a bouncer's
+// network it asks the bouncer, and nothing is removed yet.
 func (c *Connection) RemoveSelected() bool {
 	if !c.CanRemove() {
+		return false
+	}
+	if c.Behind() != "" {
+		c.removeFromBouncer()
 		return false
 	}
 	id := c.selectedNetworkID
@@ -591,14 +640,17 @@ func (c *Connection) RemoveSelected() bool {
 	removedIndex := c.storedIndex(id)
 
 	c.ctrl.DiscardSession(id)
+	c.forgetBouncerNetworks(id)
 	c.ctrl.ForgetNetworkState(id)
 	if hadStored && c.credentials != nil && !c.ephemeral {
 		c.credentials.Remove(credentialKeyFor(removed, false))
 		c.credentials.Remove(credentialKeyFor(removed, true))
 	}
+	c.deleteBouncerPasswords(removed)
 	delete(c.secrets, id)
 	delete(c.nickServSecrets, id)
 	delete(c.applied, id)
+	delete(c.bouncerRestarts, id)
 	delete(c.persistenceMessages, id)
 
 	c.addedFrom = ""
@@ -690,8 +742,12 @@ func (c *Connection) ReorderStored(order []string) {
 
 // Apply normalizes the draft, persists the profile and its edited secrets
 // stores it, and reconciles its session. It reports whether a live session was
-// reached. An incomplete draft is normalized in place and rejected.
+// reached. An incomplete draft is normalized in place and rejected. A bouncer's
+// network goes through ApplyToBouncer instead.
 func (c *Connection) Apply() bool {
+	if c.Behind() != "" {
+		return false
+	}
 	wasSetup := c.SetupRequired()
 	c.draft.EnsureIconColor(c.usedIconColors(c.draft.NetworkID))
 	profile := c.draft.Normalized()
@@ -707,6 +763,11 @@ func (c *Connection) Apply() bool {
 
 	c.applySecret(profile, previousProfile, hadPrevious, password, false)
 	c.applySecret(profile, previousProfile, hadPrevious, nickServ, true)
+	if hadPrevious && !sameLogin(previousProfile, profile) {
+		// Another login has other networks.
+		c.deleteBouncerPasswords(previousProfile)
+		profile.BouncerSecrets = nil
+	}
 	profile.SecretSaved = password.saved
 	profile.NickServSaved = nickServ.saved
 
@@ -813,6 +874,9 @@ func (c *Connection) CredentialState() storage.CredentialState {
 // mirrors IrcConnection::credentialStatus.
 func (c *Connection) CredentialStatus() string {
 	password := c.passwordSecret(c.selectedNetworkID)
+	if c.Behind() != "" {
+		return bouncerPasswordStatus(password)
+	}
 	nickServ := c.nickServSecret(c.selectedNetworkID)
 	left := secretStatus(password, "password")
 	right := ""
@@ -861,6 +925,10 @@ func (c *Connection) CanForgetNickServ() bool {
 // persists the profile. It is a no-op when there is nothing to forget.
 func (c *Connection) ForgetPassword() {
 	if !c.CanForgetPassword() {
+		return
+	}
+	if c.Behind() != "" {
+		c.SetPassword("")
 		return
 	}
 	c.forgetSecret(false)
@@ -1338,6 +1406,7 @@ func profileFromStorage(profile storage.Profile) NetworkProfile {
 		AutojoinKeys:     maps.Clone(profile.AutojoinKeys),
 		IconColor:        profile.IconColor,
 		AvatarURL:        profile.AvatarURL,
+		BouncerSecrets:   slices.Clone(profile.BouncerSecrets),
 	}
 }
 
@@ -1361,6 +1430,7 @@ func storageProfile(profile NetworkProfile) storage.Profile {
 		AutojoinKeys:     maps.Clone(profile.AutojoinKeys),
 		IconColor:        profile.IconColor,
 		AvatarURL:        profile.AvatarURL,
+		BouncerSecrets:   slices.Clone(profile.BouncerSecrets),
 	}
 }
 
@@ -1369,23 +1439,109 @@ func storageProfile(profile NetworkProfile) storage.Profile {
 // change discards and rebuilds it. It mirrors IrcConnection::reconcile minus
 // the asynchronous credential revision bookkeeping.
 func (c *Connection) reconcile(profile NetworkProfile) bool {
-	password := c.passwordSecret(profile.NetworkID).password
-	nickServPassword := c.nickServSecret(profile.NetworkID).password
+	parent := profile.NetworkID
+	applied, ok := c.applied[parent]
+	if !ok || !sameLogin(applied.profile, profile) {
+		// Another login has other networks.
+		c.forgetBouncerNetworks(parent)
+	}
+	before := c.ctrl.Session(parent)
+	live := c.ctrl.SessionIsLive(parent)
+	c.bouncerRestarts[parent] = true
+	started := c.startSession(parent, profile)
+	if live && c.ctrl.Session(parent) == before {
+		// A bouncer that is up already sends no new list, so its networks start
+		// here.
+		delete(c.bouncerRestarts, parent)
+		for _, id := range c.ctrl.BouncerNetworkIDs(parent) {
+			if !c.ctrl.SessionIsLive(id) {
+				c.startBouncerNetwork(profile, id)
+			}
+		}
+	}
+	return started
+}
+
+// SyncBouncerNetworks makes the networks behind the saved profile parent match
+// the list its control connection reported. A new one connects, and one that is
+// gone is forgotten. The others keep their connection, unless the bouncer itself
+// was started afresh: then all of them start. It mirrors sync_bouncer_networks
+// (`client/src/controller/bouncernetworks.rs`).
+func (c *Connection) SyncBouncerNetworks(parent string, networks []irc.BouncerNetwork) {
+	// Only a saved profile has the login the other connections need.
+	profile, ok := c.storedProfile(parent)
+	if !ok {
+		return
+	}
+	restart := c.bouncerRestarts[parent]
+	delete(c.bouncerRestarts, parent)
+	draft := c.holdBouncerDraft()
+	c.keepBouncerPasswords(parent, networks)
+	start, gone := c.ctrl.SetBouncerNetworks(parent, networks)
+	c.dropBouncerNetworks(parent, gone)
+	c.followBouncerDraft(draft)
+	if restart {
+		start = c.ctrl.BouncerNetworkIDs(parent)
+	}
+	for _, id := range start {
+		c.startBouncerNetwork(profile, id)
+	}
+	c.networksChanged()
+}
+
+func (c *Connection) startBouncerNetwork(profile NetworkProfile, networkID string) {
+	// The bouncer keeps the channels, and the avatar belongs to the profile's own
+	// connection, so neither may rebuild this one.
+	profile.AutojoinChannels, profile.AutojoinKeys, profile.AvatarURL = nil, nil, ""
+	c.startSession(networkID, profile)
+}
+
+// forgetBouncerNetworks drops every network behind parent, which stops being
+// their bouncer.
+func (c *Connection) forgetBouncerNetworks(parent string) {
+	draft := c.holdBouncerDraft()
+	c.dropBouncerNetworks(parent, c.ctrl.DropBouncer(parent))
+	c.followBouncerDraft(draft)
+}
+
+// sameLogin reports whether two versions of a profile are one login at the same
+// bouncer.
+func sameLogin(left, right NetworkProfile) bool {
+	return strings.TrimSpace(left.Host) == strings.TrimSpace(right.Host) &&
+		left.SASLAccount() == right.SASLAccount()
+}
+
+func (c *Connection) dropBouncerNetworks(parent string, networkIDs []string) {
+	for _, id := range networkIDs {
+		c.ctrl.ForgetBouncerNetwork(parent, id)
+		delete(c.applied, id)
+	}
+}
+
+// startSession starts networkID with profile's login: the profile's own network,
+// or one behind it, which binds to its netid. An unchanged signature restarts
+// the existing session.
+func (c *Connection) startSession(networkID string, profile NetworkProfile) bool {
 	candidate := appliedSession{
 		profile:          profile,
-		password:         password,
-		nickServPassword: nickServPassword,
+		password:         c.passwordSecret(profile.NetworkID).password,
+		nickServPassword: c.nickServSecret(profile.NetworkID).password,
 	}
-	if applied, ok := c.applied[profile.NetworkID]; ok &&
-		profilesEqual(applied.profile, candidate.profile) &&
+	network, bound := c.ctrl.BouncerNetwork(networkID)
+	if applied, ok := c.applied[networkID]; ok &&
+		sessionProfilesEqual(applied.profile, candidate.profile) &&
 		applied.password == candidate.password &&
 		applied.nickServPassword == candidate.nickServPassword &&
-		c.ctrl.Session(profile.NetworkID) != nil {
-		return c.ctrl.Start(profile.NetworkID)
+		c.ctrl.Session(networkID) != nil {
+		if !bound {
+			c.ctrl.Session(networkID).SetName(profile.Name)
+		}
+		c.applied[networkID] = candidate
+		return c.ctrl.Start(networkID)
 	}
 
-	c.ctrl.DiscardSession(profile.NetworkID)
-	config := session.DefaultSessionConfig(profile.NetworkID, profile.Name, profile.Host, profile.Nick)
+	c.ctrl.DiscardSession(networkID)
+	config := session.DefaultSessionConfig(networkID, profile.Name, profile.Host, profile.Nick)
 	config.Port = profile.Port
 	config.TLSEnabled = profile.TLSEnabled
 	if profile.Username == "" {
@@ -1403,6 +1559,10 @@ func (c *Connection) reconcile(profile NetworkProfile) bool {
 	config.SASLAccount = profile.SASLAccount()
 	config.AutojoinChannels = profile.AutojoinChannels
 	config.AutojoinKeys = profile.AutojoinKeys
+	if bound {
+		config.Name = network.Name
+		config.BouncerNetID = network.NetID
+	}
 
 	if c.factory == nil {
 		return false
@@ -1414,8 +1574,8 @@ func (c *Connection) reconcile(profile NetworkProfile) bool {
 	if _, err := c.ctrl.AddSession(config, transport, nil); err != nil {
 		return false
 	}
-	c.applied[profile.NetworkID] = candidate
-	return c.ctrl.Start(profile.NetworkID)
+	c.applied[networkID] = candidate
+	return c.ctrl.Start(networkID)
 }
 
 // rosterDisplayName composes the roster label for profile, disambiguating a
@@ -1429,15 +1589,21 @@ func (c *Connection) rosterDisplayName(profile NetworkProfile) string {
 		}
 		others = append(others, stored.ResolvedName())
 	}
+	others = append(others, c.ctrl.BouncerNetworkNames()...)
 	return irc.RosterDisplayName(profile.ResolvedName(), profile.Nick, others)
 }
 
 func (c *Connection) selectStored(networkID string) {
-	if stored, ok := c.storedProfile(networkID); ok {
-		c.draft = stored
+	if !c.isStored(c.selectedNetworkID) {
+		// What was typed over a bouncer's network does not outlive the draft.
+		delete(c.secrets, c.selectedNetworkID)
+	}
+	if known, ok := c.knownProfile(networkID); ok {
+		c.draft = known
 	}
 	c.selectedNetworkID = networkID
-	c.addedFrom = ""
+	c.addedFrom, c.addedTo = "", ""
+	c.settleBouncerDraft()
 	c.draftChanged()
 	c.networksChanged()
 }
@@ -1547,6 +1713,7 @@ func cloneProfiles(profiles []NetworkProfile) []NetworkProfile {
 	for index, profile := range profiles {
 		profile.AutojoinChannels = slices.Clone(profile.AutojoinChannels)
 		profile.AutojoinKeys = maps.Clone(profile.AutojoinKeys)
+		profile.BouncerSecrets = slices.Clone(profile.BouncerSecrets)
 		cloned[index] = profile
 	}
 	return cloned

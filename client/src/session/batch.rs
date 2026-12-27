@@ -14,6 +14,7 @@ use super::multiline::MultilineBuffer;
 use super::session::{
     replay_kind_for, Core, HISTORY_BUFFER_CEILING, MAX_IGNORED_BATCHES, MAX_OPEN_BATCHES,
 };
+use crate::irc::bouncer::BouncerNetworks;
 use crate::irc::capability::IrcCapability;
 use crate::irc::message::IrcMessage;
 use crate::irc::multiline::MULTILINE_TYPE;
@@ -39,6 +40,8 @@ pub(crate) struct OpenBatch {
     pub(crate) history_request: Option<HistoryRequestKind>,
     /// The lines of a `draft/multiline` batch, held until it closes.
     pub(crate) multiline: Option<MultilineBuffer>,
+    /// The full listing a `soju.im/bouncer-networks` batch builds, held until it closes.
+    pub(crate) bouncer: Option<BouncerNetworks>,
 }
 
 impl OpenBatch {
@@ -155,6 +158,9 @@ impl Core {
         if batch_type.eq_ignore_ascii_case(MULTILINE_TYPE) {
             self.open_multiline(&mut frame, message);
         }
+        if self.is_bouncer_listing(&batch_type) {
+            frame.bouncer = Some(BouncerNetworks::default());
+        }
         if frame.replay_root == reference {
             frame.kind = kind;
             frame.history_ended = message.has_tag("draft/chathistory-end");
@@ -194,6 +200,11 @@ impl Core {
 
         if let Some(buffer) = frame.multiline {
             self.finish_multiline(&frame.replay_root, buffer);
+            return;
+        }
+
+        if let Some(networks) = frame.bouncer {
+            self.take_bouncer_listing(networks);
             return;
         }
 
@@ -270,9 +281,15 @@ impl Core {
         if self.capture_multiline(&batch, message) {
             return true;
         }
-        let Some(found) = self.batches.open.get(&batch) else {
+        let Some(found) = self.batches.open.get_mut(&batch) else {
             return false;
         };
+        if let Some(networks) = found.bouncer.as_mut() {
+            if message.command == "BOUNCER" {
+                networks.apply(message);
+                return true;
+            }
+        }
         if found.replay_root.is_empty() {
             return false;
         }

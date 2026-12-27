@@ -28,6 +28,9 @@ enum SecretShape {
     KeyedModeTail,
     /// A PRIVMSG or NOTICE to a person whose body is a service password command.
     ServiceRequestBody,
+    /// The first `name=value` parameter and everything after it is masked. The attributes of a
+    /// `BOUNCER` line can hold a network's `pass`.
+    AttributeTail,
 }
 
 /// One secret-bearing verb. Verbs are upper-case and unique.
@@ -79,6 +82,11 @@ const SECRET_MAP: &[SecretRule] = &[
         shape: SecretShape::ServiceRequestBody,
         visible_parameters: 1,
     },
+    SecretRule {
+        verb: "BOUNCER",
+        shape: SecretShape::AttributeTail,
+        visible_parameters: 0,
+    },
 ];
 
 /// Mirrors `kServicePasswordCommands`.
@@ -128,7 +136,7 @@ const fn secret_map_is_well_formed() -> bool {
                     return false;
                 }
             }
-            SecretShape::TailAfterParameters => {}
+            SecretShape::TailAfterParameters | SecretShape::AttributeTail => {}
         }
         let mut earlier = 0;
         while earlier < row {
@@ -474,7 +482,43 @@ fn mask_service_request_body(command: &WireCommand, channel_types: &str) -> Opti
     })
 }
 
+/// Keeps the first `visible` parameters and masks the rest as one.
+fn mask_from(command: &WireCommand, visible: usize) -> WireCommand {
+    let mut parameters = command.parameters[..visible].to_vec();
+    parameters.push("***".to_string());
+    WireCommand {
+        verb: command.verb.clone(),
+        parameters,
+    }
+}
+
+fn mask_attribute_tail(command: &WireCommand) -> Option<WireCommand> {
+    let first = command.parameters.iter().position(|p| p.contains('='))?;
+    Some(mask_from(command, first))
+}
+
+/// A `FAIL BOUNCER` line that names a password or an attribute value loses its description,
+/// which could repeat the refused value. This is not a `SECRET_MAP` row: a row would also
+/// mask every sentence that starts with "Failed".
+fn mask_bouncer_failure(command: &WireCommand) -> Option<WireCommand> {
+    let (reply_to, rest) = command.parameters.split_first()?;
+    if !reply_to.eq_ignore_ascii_case("BOUNCER") || rest.is_empty() {
+        return None;
+    }
+    let value = command.parameters.iter().position(|p| p.contains('='));
+    let names_password = rest.iter().any(|p| p.to_ascii_lowercase().contains("pass"));
+    let last = command.parameters.len() - 1;
+    match value {
+        Some(value) => Some(mask_from(command, value.min(last))),
+        None if names_password => Some(mask_from(command, last)),
+        None => None,
+    }
+}
+
 fn secret_mask(command: &WireCommand, channel_types: &str) -> Option<WireCommand> {
+    if command.verb == "FAIL" {
+        return mask_bouncer_failure(command);
+    }
     let rule = secret_rule_for(&command.verb)?;
     match rule.shape {
         SecretShape::TailAfterParameters => {
@@ -482,6 +526,7 @@ fn secret_mask(command: &WireCommand, channel_types: &str) -> Option<WireCommand
         }
         SecretShape::KeyedModeTail => mask_keyed_mode_tail(command, rule.visible_parameters),
         SecretShape::ServiceRequestBody => mask_service_request_body(command, channel_types),
+        SecretShape::AttributeTail => mask_attribute_tail(command),
     }
 }
 
@@ -513,6 +558,8 @@ fn conservative_preview_mask(line: &str) -> Option<String> {
         }
     }
     match best {
+        // "Bouncer is restarting" is a sentence. Only an attribute can hold a secret.
+        Some(rule) if rule.shape == SecretShape::AttributeTail && !line.contains('=') => None,
         Some(rule) if alnum.len() > best_length => Some(format!("{} ***", rule.verb)),
         _ => None,
     }
@@ -602,17 +649,20 @@ where
     P: AsRef<str>,
 {
     let verb = simple_upper(command.as_ref());
-    let rule = secret_rule_for(&verb)?;
-    match rule.shape {
-        SecretShape::ServiceRequestBody => {
-            if parameters.len() < 2 || !has_private_recipient(parameters[0].as_ref(), channel_types)
-            {
-                return None;
+    if verb != "FAIL" {
+        let rule = secret_rule_for(&verb)?;
+        match rule.shape {
+            SecretShape::ServiceRequestBody => {
+                if parameters.len() < 2
+                    || !has_private_recipient(parameters[0].as_ref(), channel_types)
+                {
+                    return None;
+                }
             }
+            _ if verb == "JOIN" => return None,
+            _ if parameters.len() <= rule.visible_parameters => return None,
+            _ => {}
         }
-        _ if verb == "JOIN" => return None,
-        _ if parameters.len() <= rule.visible_parameters => return None,
-        _ => {}
     }
     let view = WireCommand {
         verb,
@@ -636,6 +686,12 @@ pub fn allows_transcript(text: &str, channel_types: &str) -> bool {
         return false;
     }
     redact_message("PRIVMSG", &["NickServ", text], channel_types).is_none()
+}
+
+/// Whether a sentence from the server may be shown as it is: both checks must clear it.
+/// Mirrors `AllowsSentence` in `tui/internal/irc/secretpolicy.go`.
+pub fn allows_sentence(text: &str, channel_types: &str) -> bool {
+    allows_transcript(text, channel_types) && redact_preview_line(text, channel_types).is_none()
 }
 
 /// Whether an unsent composer draft may be written to disk. It fails closed: true only
@@ -1020,6 +1076,59 @@ mod tests {
             "oper a b",
         ] {
             assert!(!allows_draft_persistence(dropped, "#&"), "input {dropped:?}");
+        }
+    }
+
+    #[test]
+    fn bouncer_attributes_are_masked_from_the_first_value() {
+        let cases = [
+            (
+                "BOUNCER ADDNETWORK host=irc.example;pass=hunter2",
+                Some("BOUNCER ADDNETWORK ***"),
+            ),
+            (
+                ":soju BOUNCER NETWORK 42 name=a;pass=hunter2",
+                Some("BOUNCER NETWORK 42 ***"),
+            ),
+            ("bouncer CHANGENETWORK pass=hunter two", Some("BOUNCER CHANGENETWORK ***")),
+            ("BOUNCER NETWORK 42 *", None),
+            ("BOUNCER ADDNETWORK 42", None),
+            (
+                "FAIL BOUNCER INVALID_ATTRIBUTE ADDNETWORK * pass :hunter2 is short",
+                Some("FAIL BOUNCER INVALID_ATTRIBUTE ADDNETWORK * pass ***"),
+            ),
+            (
+                "FAIL BOUNCER UNKNOWN_ERROR ADDNETWORK :bad pass=hunter2",
+                Some("FAIL BOUNCER UNKNOWN_ERROR ADDNETWORK ***"),
+            ),
+            ("FAIL BOUNCER INVALID_NETID DELNETWORK 9 :Network not found", None),
+            ("FAIL CHATHISTORY INVALID_TARGET LATEST pass :No", None),
+        ];
+        for (line, want) in cases {
+            assert_eq!(outgoing(line).as_deref(), want, "{line}");
+        }
+        assert_eq!(
+            masked("bouncer", &["NETWORK", "42", "pass=hunter2"]),
+            Some(MaskedCommand {
+                verb: "BOUNCER".into(),
+                parameters: vec!["NETWORK".into(), "42".into(), "***".into()],
+            })
+        );
+    }
+
+    #[test]
+    fn a_bouncer_preview_fails_closed_and_plain_sentences_stay_readable() {
+        for line in [
+            "BOUNCR ADDNETWORK pass=hunter2",
+            "B OUNCER ADDNETWORK pass=hunter2",
+            "x BOUNCER ADDNETWORK pass=hunter2",
+        ] {
+            let shown = redact_preview_line(line, "").expect(line);
+            assert!(!shown.contains("hunter2"), "{shown}");
+        }
+        for sentence in ["Bouncer is restarting", "Failed to reach the bouncer"] {
+            assert_eq!(redact_preview_line(sentence, ""), None, "{sentence}");
+            assert!(allows_transcript(sentence, ""), "{sentence}");
         }
     }
 }

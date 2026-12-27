@@ -22,6 +22,7 @@ use chrono::{DateTime, Utc};
 use crate::demo::seed::world_for;
 use crate::demo::server::DemoServer;
 use crate::desktop::httpfetch::UreqFetch;
+use crate::irc::bouncer::BouncerNetwork;
 use crate::irc::capability::{IrcCapability, IrcCapabilitySet};
 use crate::irc::event::{ConversationKey, Event, NickEvent, WelcomeEvent};
 use crate::irc::inbox::{Inbox, InboxItem, InboxKind};
@@ -142,6 +143,14 @@ pub struct Controller {
     /// The profile and secrets each network's session was built from, so Apply rebuilds when
     /// either changes (`IrcConnection::reconcile`).
     pub(super) applied_sessions: BTreeMap<String, super::persistence::AppliedSession>,
+    /// The networks behind each bouncer profile, in the bouncer's order (`bouncernetworks.rs`).
+    pub(super) bouncers: BTreeMap<String, Vec<super::bouncernetworks::BouncerChild>>,
+    /// The lists the control connections reported, waiting for the pump to finish.
+    pub(super) bouncer_lists: BTreeMap<String, Vec<BouncerNetwork>>,
+    /// The bouncer profiles that were started afresh, so their next list starts every network.
+    pub(super) bouncer_restarts: BTreeSet<String>,
+    /// The changes to a bouncer's networks that wait for its answer, and the answers.
+    pub(super) bouncer_edits: super::bounceredit::BouncerEdits,
     /// The direct messages to reopen, and the ones the user closed (`IrcOpenDirectStore`).
     pub(super) open_directs: OpenDirectStore,
     /// The networks whose MOTD-end restore has run (`openDirectsMotdSeen`).
@@ -252,6 +261,10 @@ impl Controller {
             },
             keychain_waits: BTreeMap::new(),
             applied_sessions: BTreeMap::new(),
+            bouncers: BTreeMap::new(),
+            bouncer_lists: BTreeMap::new(),
+            bouncer_restarts: BTreeSet::new(),
+            bouncer_edits: Default::default(),
             open_directs: OpenDirectStore::new(&backing),
             open_directs_motd_seen: BTreeSet::new(),
             applied_profile_avatars: BTreeSet::new(),
@@ -336,6 +349,7 @@ impl Controller {
             }
         }
         self.pumping = false;
+        self.apply_bouncer_lists();
     }
 
     /// The surfaces the reducer and the intents dirtied since the last call, each
@@ -516,6 +530,16 @@ impl Controller {
                 channels,
                 keys,
             } => self.persist_autojoin(&network_id, channels, keys),
+            SessionEvent::BouncerNetworksChanged {
+                network_id,
+                networks,
+            } => {
+                self.bouncer_lists.insert(network_id, networks);
+            }
+            SessionEvent::BouncerEditFinished {
+                network_id,
+                outcome,
+            } => self.bouncer_edit_finished(network_id, outcome),
         }
     }
 

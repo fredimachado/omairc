@@ -69,6 +69,7 @@ type ServerFeatures struct {
 	chanModesD        string
 	iconURL           string
 	fileHosts         []string
+	bouncerNetID      string
 	modeRules         [256]ModeParamRule
 }
 
@@ -220,6 +221,9 @@ func (f *ServerFeatures) ApplyToken(token string) {
 		if name == "LINELEN" {
 			f.lineLength = MaxClassicFrameBytes
 		}
+		if name == "BOUNCER_NETID" {
+			f.bouncerNetID = ""
+		}
 		return
 	}
 
@@ -278,7 +282,16 @@ func (f *ServerFeatures) ApplyToken(token string) {
 		}
 	case "soju.im/FILEHOST", "draft/FILEHOST":
 		f.fileHosts = parseFileHostList(value)
+	case "BOUNCER_NETID":
+		f.bouncerNetID = value
 	}
+}
+
+// BouncerNetID returns the bouncer network this connection is bound to. It is
+// empty when the connection is bound to none, which a server says with a
+// BOUNCER_NETID that has no value, or by not sending one.
+func (f *ServerFeatures) BouncerNetID() string {
+	return f.bouncerNetID
 }
 
 func (f *ServerFeatures) applyPrefix(value string) {

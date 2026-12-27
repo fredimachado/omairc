@@ -43,7 +43,8 @@ func (m *Model) sidebarNetworkIDs() []string {
 		ids = append(ids, id)
 	}
 	for _, row := range m.conn.Networks() {
-		if row.NetworkID == "" || seen[row.NetworkID] {
+		// A bouncer's networks are the controller's to list.
+		if row.NetworkID == "" || row.BehindBouncer || seen[row.NetworkID] {
 			continue
 		}
 		seen[row.NetworkID] = true
@@ -60,7 +61,7 @@ func (m *Model) sidebarNetworkDisplayName(networkID string) string {
 	}
 	if m.conn != nil {
 		for _, row := range m.conn.Networks() {
-			if row.NetworkID == networkID {
+			if row.NetworkID == networkID && !row.BehindBouncer {
 				return row.DisplayName
 			}
 		}
@@ -82,7 +83,7 @@ func (m *Model) sidebarStoredNetworkIDs() []string {
 	}
 	stored := make(map[string]bool, len(m.conn.Networks()))
 	for _, row := range m.conn.Networks() {
-		if row.Stored {
+		if row.Stored && !row.BehindBouncer {
 			stored[row.NetworkID] = true
 		}
 	}
@@ -201,8 +202,9 @@ func (m *Model) sidebarVisibleSlots(width, height int) []sidebarSlot {
 			line:      m.networkHeader(name, networkID, width),
 		})
 		// A refused nick or registration ERROR is that network's status line
-		// the same slot as `NetworkSection`'s liveStatus.
-		if reason := m.ctrl.LastErrorFor(networkID); reason != "" {
+		// the same slot as `NetworkSection`'s liveStatus. So is the reason a
+		// network behind a bouncer is not up.
+		if reason := m.ctrl.NetworkProblem(networkID); reason != "" {
 			roster = append(roster, sidebarSlot{
 				kind: sidebarSlotStatus,
 				line: ellipsizeLine(m.styles.MutedLine.Render(reason), width),

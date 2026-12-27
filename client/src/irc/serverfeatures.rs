@@ -72,6 +72,7 @@ pub struct IrcServerFeatures {
     chan_modes: [String; 4],
     icon_url: Option<String>,
     file_hosts: Vec<String>,
+    bouncer_net_id: Option<String>,
     mode_rules: [ModeParamRule; 256],
 }
 
@@ -102,6 +103,7 @@ impl IrcServerFeatures {
             chan_modes: ["b", "k", "l", "imnpst"].map(String::from),
             icon_url: None,
             file_hosts: Vec::new(),
+            bouncer_net_id: None,
             mode_rules: [ModeParamRule::Never; 256],
         };
         features.rebuild_prefix_dumps();
@@ -124,6 +126,7 @@ impl IrcServerFeatures {
                     self.monitor_limit = None;
                 }
                 "LINELEN" => self.line_length = MAX_CLASSIC_FRAME_BYTES,
+                "BOUNCER_NETID" => self.bouncer_net_id = None,
                 _ => {}
             }
             return;
@@ -162,6 +165,9 @@ impl IrcServerFeatures {
                 }
             }
             "soju.im/FILEHOST" | "draft/FILEHOST" => self.file_hosts = parse_file_host_list(value),
+            "BOUNCER_NETID" => {
+                self.bouncer_net_id = (!value.is_empty()).then(|| value.to_owned());
+            }
             _ => {}
         }
     }
@@ -258,6 +264,12 @@ impl IrcServerFeatures {
     /// The advertised draft/ICON template, if any.
     pub fn icon_url(&self) -> Option<&str> {
         self.icon_url.as_deref()
+    }
+
+    /// The bouncer network this connection is bound to. `None` when it is bound to none,
+    /// which a server says with a `BOUNCER_NETID` that has no value, or by not sending one.
+    pub fn bouncer_net_id(&self) -> Option<&str> {
+        self.bouncer_net_id.as_deref()
     }
 
     /// The upload URI this connection may use. An encrypted connection refuses a
@@ -914,6 +926,19 @@ mod tests {
         assert_eq!(features.rank_priority(ranks), 0);
         assert_eq!(features.rank_priority(IrcPrefixSet::default()), 5);
         assert_eq!(features.member_label(IrcPrefixSet::default(), "alice"), "alice");
+    }
+
+    #[test]
+    fn bouncer_netid_names_the_bound_network() {
+        let mut features = IrcServerFeatures::new();
+        assert_eq!(features.bouncer_net_id(), None);
+        features.apply_token("BOUNCER_NETID=42");
+        assert_eq!(features.bouncer_net_id(), Some("42"));
+        features.apply_token("BOUNCER_NETID");
+        assert_eq!(features.bouncer_net_id(), None);
+        features.apply_token("BOUNCER_NETID=42");
+        features.apply_token("-BOUNCER_NETID");
+        assert_eq!(features.bouncer_net_id(), None);
     }
 }
 

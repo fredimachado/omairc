@@ -27,6 +27,10 @@ type SessionConfig struct {
 	Password         string
 	NickServPassword string
 	SASLAccount      string
+	// BouncerNetID is the bouncer network this connection binds to with
+	// BOUNCER BIND, or "" for none. The binding lasts for the connection's
+	// lifetime, so a set id never registers without it.
+	BouncerNetID string
 
 	AutojoinChannels []string
 	AutojoinKeys     map[string]string

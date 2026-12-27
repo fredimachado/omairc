@@ -18,7 +18,7 @@ use crate::util::{scaled_px, to_gpui, FONT_FAMILY};
 /// The form column: the title, then the scrolling rows.
 pub fn render_form(view: &ConnectView<'_>) -> impl IntoElement {
     let style = view.style;
-    let rows = div()
+    let form = div()
         .id("connect-form")
         .flex_1()
         .min_h_0()
@@ -29,26 +29,32 @@ pub fn render_form(view: &ConnectView<'_>) -> impl IntoElement {
         .gap(scaled_px(style, 10.))
         .child(text_field(view, ConnectField::Name))
         .child(host_row(view))
-        .child(nick_row(view))
-        .child(text_field(view, ConnectField::RealName))
-        .child(text_field(view, ConnectField::Autojoin))
-        .child(startup_row(view))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(scaled_px(style, 10.))
-                .child(
-                    div()
-                        .h(scaled_px(style, 1.))
-                        .w_full()
-                        .bg(to_gpui(style.divider_color())),
-                )
-                .child(text_field(view, ConnectField::ServerPassword)),
-        )
-        .child(text_field(view, ConnectField::NickServPassword))
-        .child(notices(view));
+        .child(field_pair(view, ConnectField::Nick, ConnectField::Username))
+        .child(text_field(view, ConnectField::RealName));
+    let rows = if view.state.behind().is_some() {
+        // The rows a bouncer's network has no use for stay in the layout without being
+        // painted, so the sheet keeps its size as the rail moves between networks.
+        let unused = div()
+            .w_full()
+            .invisible()
+            .flex()
+            .flex_col()
+            .gap(scaled_px(style, 10.))
+            .child(text_field(view, ConnectField::Autojoin))
+            .child(startup_row(view))
+            .child(login_row(view))
+            .child(text_field(view, ConnectField::NickServPassword));
+        form.child(text_field(view, ConnectField::ServerPassword))
+            .child(notices(view))
+            .child(unused)
+    } else {
+        form.child(text_field(view, ConnectField::Autojoin))
+            .child(startup_row(view))
+            .child(login_row(view))
+            .child(text_field(view, ConnectField::ServerPassword))
+            .child(text_field(view, ConnectField::NickServPassword))
+            .child(notices(view))
+    };
 
     div()
         .flex_1()
@@ -69,21 +75,29 @@ pub fn render_form(view: &ConnectView<'_>) -> impl IntoElement {
 }
 
 /// The form row a stop lives in, for scrolling it into view. Stops with no row
-/// (the rail, the footer, the tabs) give `None`.
-pub fn form_row_of(stop: &Stop) -> Option<usize> {
+/// (the rail, the footer, the tabs) give `None`. `behind_bouncer` is the shorter form of a
+/// bouncer's network.
+pub fn form_row_of(stop: &Stop, behind_bouncer: bool) -> Option<usize> {
     match stop {
+        Stop::Field(ConnectField::ServerPassword) | Stop::FieldHelp(ConnectField::ServerPassword)
+            if behind_bouncer =>
+        {
+            Some(4)
+        }
+        Stop::ForgetPassword if behind_bouncer => Some(5),
         Stop::Field(field) | Stop::FieldHelp(field) => match field {
             ConnectField::Name => Some(0),
             ConnectField::Host | ConnectField::Port => Some(1),
             ConnectField::Nick | ConnectField::Username => Some(2),
             ConnectField::RealName => Some(3),
             ConnectField::Autojoin => Some(4),
-            ConnectField::ServerPassword => Some(6),
-            ConnectField::NickServPassword => Some(7),
+            ConnectField::Account | ConnectField::BouncerNetwork => Some(6),
+            ConnectField::ServerPassword => Some(7),
+            ConnectField::NickServPassword => Some(8),
         },
         Stop::Tls => Some(1),
         Stop::ConnectOnStartup => Some(5),
-        Stop::ForgetPassword | Stop::ForgetNickServ => Some(8),
+        Stop::ForgetPassword | Stop::ForgetNickServ => Some(9),
         _ => None,
     }
 }
@@ -112,25 +126,41 @@ fn host_row(view: &ConnectView<'_>) -> impl IntoElement {
         .child(tls_switch(view))
 }
 
-fn nick_row(view: &ConnectView<'_>) -> impl IntoElement {
+/// The login the connection makes: the account and the bouncer network, under a rule.
+fn login_row(view: &ConnectView<'_>) -> impl IntoElement {
     let style = view.style;
     div()
         .w_full()
         .flex()
+        .flex_col()
+        .gap(scaled_px(style, 10.))
+        .child(
+            div()
+                .h(scaled_px(style, 1.))
+                .w_full()
+                .bg(to_gpui(style.divider_color())),
+        )
+        .child(field_pair(
+            view,
+            ConnectField::Account,
+            ConnectField::BouncerNetwork,
+        ))
+}
+
+/// Two fields sharing one line at equal width.
+fn field_pair(
+    view: &ConnectView<'_>,
+    left: ConnectField,
+    right: ConnectField,
+) -> impl IntoElement {
+    let cell = |field| div().flex_1().min_w_0().child(text_field(view, field));
+    div()
+        .w_full()
+        .flex()
         .flex_row()
-        .gap(scaled_px(style, 12.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text_field(view, ConnectField::Nick)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text_field(view, ConnectField::Username)),
-        )
+        .gap(scaled_px(view.style, 12.))
+        .child(cell(left))
+        .child(cell(right))
 }
 
 /// The connect-on-startup switch and its label.
@@ -159,6 +189,8 @@ fn startup_row(view: &ConnectView<'_>) -> impl IntoElement {
 /// The lines under the form, in Qt's order: where the password is kept, the forget links
 /// why Apply is off, why a switch was refused, and what the last Apply saved. The credential
 /// line is muted, the forget links are accent, and the rest are accent-coloured, as Qt's are.
+/// A bouncer's network starts with how the bouncer reaches it, and ends with the bouncer's
+/// answer.
 fn notices(view: &ConnectView<'_>) -> impl IntoElement {
     let style = view.style;
     let accent = to_gpui(style.accent_color());
@@ -169,14 +201,15 @@ fn notices(view: &ConnectView<'_>) -> impl IntoElement {
         .gap(scaled_px(style, 4.))
         .text_size(scaled_px(style, 11.))
         .font_family(FONT_FAMILY);
-    let credential = view.state.credential_status();
-    if !credential.is_empty() {
-        column = column.child(
-            div()
-                .text_size(scaled_px(style, 10.))
-                .text_color(to_gpui(style.muted_color()))
-                .child(credential),
-        );
+    for muted in [view.state.bouncer_state(), view.state.credential_status()] {
+        if !muted.is_empty() {
+            column = column.child(
+                div()
+                    .text_size(scaled_px(style, 10.))
+                    .text_color(to_gpui(style.muted_color()))
+                    .child(muted),
+            );
+        }
     }
     if view.state.can_forget(Secret::Password) || view.state.can_forget(Secret::NickServ) {
         column = column.child(forget_links(view));
@@ -190,6 +223,10 @@ fn notices(view: &ConnectView<'_>) -> impl IntoElement {
     let persistence = view.state.persistence_status();
     if !persistence.is_empty() {
         column = column.child(div().text_color(accent).child(persistence));
+    }
+    let notice = view.state.bouncer_notice();
+    if !notice.is_empty() {
+        column = column.child(div().text_color(accent).child(notice.to_owned()));
     }
     column
 }
@@ -266,18 +303,21 @@ mod tests {
                 | Stop::ConnectOnStartup
                 | Stop::ForgetPassword
                 | Stop::ForgetNickServ => {
-                    Some(form_row_of(stop).expect("every form stop has a row"))
+                    Some(form_row_of(stop, false).expect("every form stop has a row"))
                 }
                 _ => None,
             })
             .collect();
         assert_eq!(
             rows.len(),
-            13,
-            "nine fields, two help marks, TLS and the startup switch"
+            17,
+            "eleven fields, four help marks, TLS and the startup switch"
         );
         assert!(rows.windows(2).all(|pair| pair[0] <= pair[1]), "{rows:?}");
-        assert_eq!(form_row_of(&Stop::Network("omarchy".into())), None);
-        assert_eq!(form_row_of(&Stop::Apply), None);
+        assert_eq!(form_row_of(&Stop::Network("omarchy".into()), false), None);
+        assert_eq!(form_row_of(&Stop::Field(ConnectField::RealName), true), Some(3));
+        assert_eq!(form_row_of(&Stop::Field(ConnectField::ServerPassword), true), Some(4));
+        assert_eq!(form_row_of(&Stop::ForgetPassword, true), Some(5));
+        assert_eq!(form_row_of(&Stop::Apply, false), None);
     }
 }

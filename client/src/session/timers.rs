@@ -1,5 +1,5 @@
 //! The session's timers: the reconnect backoff, the capability deadline, the
-//! registration deadline, the ping watchdog and the label expiry. Each slot holds
+//! registration deadline, the ping watchdog, the label expiry and the bouncer's answer to a change. Each slot holds
 //! at most one armed timer. Arming a slot cancels its predecessor, and a callback
 //! whose id is no longer the slot's current one is ignored. `timer_fired` routes
 //! an expiry to the handler that owns the slot.
@@ -16,10 +16,11 @@ pub(crate) enum TimerSlot {
     Registration,
     Ping,
     Label,
+    BouncerEdit,
 }
 
 impl TimerSlot {
-    pub(crate) const COUNT: usize = 5;
+    pub(crate) const COUNT: usize = 6;
 
     fn index(self) -> usize {
         self as usize
@@ -68,6 +69,7 @@ impl Core {
             TimerSlot::Registration => self.on_registration_timeout(),
             TimerSlot::Ping => self.on_ping_watchdog_fired(),
             TimerSlot::Label => self.on_label_timer_fired(),
+            TimerSlot::BouncerEdit => self.on_bouncer_edit_timeout(),
         }
     }
 }

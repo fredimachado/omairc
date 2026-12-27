@@ -33,6 +33,9 @@ type Profile struct {
 	AutojoinKeys     map[string]string
 	IconColor        int
 	AvatarURL        string
+	// BouncerSecrets is the netids of the networks behind this bouncer whose
+	// password is in the credential store.
+	BouncerSecrets []string
 }
 
 // ProfileStore reads and writes the "networks" group of the shared QSettings
@@ -90,6 +93,7 @@ func (s *ProfileStore) Profiles() []Profile {
 			profile.IconColor = NoIconColor
 		}
 		profile.AvatarURL = settings.Value(group, "avatarUrl")
+		profile.BouncerSecrets = settings.StringList(group, "bouncerSecrets")
 		result = append(result, profile)
 	}
 	return result
@@ -146,6 +150,9 @@ func (s *ProfileStore) Save(profile Profile) Status {
 	}
 	if profile.AvatarURL != "" {
 		settings.SetValue(group, "avatarUrl", profile.AvatarURL)
+	}
+	if len(profile.BouncerSecrets) > 0 {
+		settings.SetStringList(group, "bouncerSecrets", profile.BouncerSecrets)
 	}
 	return settings.Sync()
 }

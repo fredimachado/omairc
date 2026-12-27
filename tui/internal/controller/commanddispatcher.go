@@ -80,6 +80,7 @@ type CommandHost interface {
 	UnawayAfterChat(s *session.Session)
 	NoteManualAway(networkID string)
 	NoteAwayCleared(networkID string)
+	Disconnect(networkID, reason string) bool
 	ClearTypingTarget()
 	SendSelectedMessage(body string) irc.CommandOutcome
 	EchoIfPresent(s *session.Session, target, body string, wire QuietWire)
@@ -337,7 +338,7 @@ func (d *CommandDispatcher) Dispatch(command irc.Command, surface irc.ComposerSu
 	case irc.VerbNick:
 		sent = command.Argument != "" && active.ChangeNick(command.Argument)
 	case irc.VerbQuit:
-		sent = active.Quit(command.Argument)
+		sent = d.host.Disconnect(active.NetworkID(), command.Argument)
 	case irc.VerbAway:
 		sent = active.SetAway(command.Argument)
 		if sent {

@@ -1,8 +1,8 @@
 package controller
 
 import (
-	"sort"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -59,7 +59,11 @@ type Controller struct {
 	// after preferences load and whenever the connection roster persists a
 	// profile change, so render paths never parse the ini.
 	storedProfileIDs []string
-	connectionStatus string
+	// bouncers holds the networks behind each bouncer profile, in the bouncer's
+	// order. goneBouncerNetworks names the ones dropped since.
+	bouncers            map[string][]bouncerChild
+	goneBouncerNetworks map[string]bool
+	connectionStatus    string
 
 	// Slash subsystems and their stores. commands, replies, monitor
 	// and autoaway own their decisions; the controller owns the side effects.
@@ -125,6 +129,13 @@ type Controller struct {
 	// OnAutojoinChanged fires when a network's autojoin list changes.
 	// Nil-able; the shell wires it to the profile store.
 	OnAutojoinChanged func(networkID string, channels []string, keys map[string]string)
+	// OnBouncerNetworksChanged fires when a bouncer lists its networks or
+	// changes the list. Nil-able; the shell wires it to the connection roster.
+	OnBouncerNetworksChanged func(networkID string, networks []irc.BouncerNetwork)
+	// OnBouncerEditFinished fires when a change sent with EditBouncer ended:
+	// netID is the changed network, or reason says why nothing changed.
+	// Nil-able; the shell wires it to the connection roster.
+	OnBouncerEditFinished func(networkID, netID, reason string)
 	// OnMonitorArrived is called for each MONITOR presence change the monitor
 	// coordinator reports. It is nil-able; the shell owns the inbox append and
 	// the desktop notification.
@@ -162,6 +173,10 @@ func New() *Controller {
 		lastErrors:       make(map[string]string),
 		capabilities:     make(map[string]irc.CapabilitySet),
 		networkCollapsed: make(map[string]bool),
+		bouncers:         make(map[string][]bouncerChild),
+
+		goneBouncerNetworks: make(map[string]bool),
+
 		connectionStatus: "Offline",
 		ephemeral:        true,
 	}
@@ -596,6 +611,11 @@ func (c *Controller) knownNetworkIDSet() map[string]struct{} {
 	for _, id := range c.storedProfileIDs {
 		add(id)
 	}
+	for _, children := range c.bouncers {
+		for _, child := range children {
+			add(child.networkID)
+		}
+	}
 	return set
 }
 
@@ -627,7 +647,7 @@ func (c *Controller) isKnownNetwork(networkID string) bool {
 			return true
 		}
 	}
-	return c.isStoredNetwork(networkID)
+	return c.isStoredNetwork(networkID) || c.isBouncerChild(networkID)
 }
 
 func (c *Controller) isStoredNetwork(networkID string) bool {
@@ -639,6 +659,9 @@ func (c *Controller) isStoredNetwork(networkID string) bool {
 }
 
 func (c *Controller) isMovableNetwork(networkID string) bool {
+	if c.isBouncerChild(networkID) {
+		return false
+	}
 	if c.isStoredNetwork(networkID) {
 		return true
 	}
@@ -682,7 +705,8 @@ func (c *Controller) NetworkIDs() []string {
 
 // NetworkOrder returns the network ids in display order: the recorded order
 // first (keeping only known networks), then any other known network in stable
-// id order.
+// id order. The networks behind a bouncer always follow it, in the bouncer's
+// order.
 func (c *Controller) NetworkOrder() []string {
 	knownSet := c.knownNetworkIDSet()
 	if len(c.networkOrder) == 0 {
@@ -691,7 +715,7 @@ func (c *Controller) NetworkOrder() []string {
 			known = append(known, id)
 		}
 		sort.Strings(known)
-		return known
+		return c.withBouncerNetworks(known)
 	}
 	seen := make(map[string]bool, len(knownSet))
 	order := make([]string, 0, len(knownSet))
@@ -717,7 +741,7 @@ func (c *Controller) NetworkOrder() []string {
 		seen[id] = true
 		order = append(order, id)
 	}
-	return order
+	return c.withBouncerNetworks(order)
 }
 
 // StateChanged refreshes the focused connection status. A non-Registered
@@ -737,6 +761,9 @@ func (c *Controller) StateChanged(networkID string, state session.SessionState) 
 func (c *Controller) ErrorOccurred(networkID string, kind session.ErrorKind, message string) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(networkID) {
+		return
+	}
 	c.setLastError(networkID, message)
 	c.notifyStatusChanged()
 }
@@ -746,6 +773,9 @@ func (c *Controller) ErrorOccurred(networkID string, kind session.ErrorKind, mes
 func (c *Controller) Registered(networkID string) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(networkID) {
+		return
+	}
 	c.setLastError(networkID, "")
 	s := c.manager.Find(networkID)
 	if s != nil {
@@ -779,6 +809,9 @@ func (c *Controller) ReconnectScheduled(networkID string, delayMs, attempt int) 
 func (c *Controller) MessageReceived(networkID string, message irc.Message) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(networkID) {
+		return
+	}
 	c.handleMessage(networkID, message)
 }
 
@@ -789,6 +822,9 @@ func (c *Controller) MessageReceived(networkID string, message irc.Message) {
 func (c *Controller) HistoryBatchReceived(networkID string, batch irc.HistoryBatch) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(networkID) {
+		return
+	}
 	if batch.Kind == irc.HistoryTargets {
 		s := c.manager.Find(networkID)
 		features := c.reducer.ServerFeatures(networkID)
@@ -888,6 +924,9 @@ func (c *Controller) dropEmptyDiscoveredDirect(networkID, target string) {
 func (c *Controller) StatusEntry(entry irc.StatusEntry) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(entry.NetworkID()) {
+		return
+	}
 	c.statusConsole.Append(entry)
 	c.replies.RouteStatusEntry(entry)
 	if entry.Label() == "INVITE" {
@@ -916,6 +955,9 @@ func (c *Controller) StatusEntry(entry irc.StatusEntry) {
 func (c *Controller) CapabilitiesChanged(networkID string, capabilities irc.CapabilitySet) {
 	c.lock()
 	defer c.unlock()
+	if c.bouncerNetworkGone(networkID) {
+		return
+	}
 	c.handleCapabilities(networkID, capabilities)
 }
 
@@ -1561,7 +1603,7 @@ func (c *Controller) DropConversationAndReselect(key irc.ConversationKey, forget
 	var nextKey irc.ConversationKey
 	hasNext := false
 	if wasSelected {
-		ordered := irc.SidebarOrderWithNetworks(c.reducer, c.networkOrder)
+		ordered := irc.SidebarOrderWithNetworks(c.reducer, c.NetworkOrder())
 		if next, ok := irc.NeighborAfterDrop(ordered, key); ok {
 			nextKey = next
 			hasNext = true
@@ -1924,16 +1966,30 @@ func (c *Controller) Start(networkID string) bool {
 // so the model can start it again with Apply. It mirrors
 // IrcConnection::disconnectSelected -> IrcSession::quit: a missing session or an
 // already-idle one reports false. Returns true when a session was stopped.
+// A bouncer takes the networks behind it down too.
 func (c *Controller) Disconnect(networkID string) bool {
+	return c.disconnectWithReason(networkID, "")
+}
+
+func (c *Controller) disconnectWithReason(networkID, reason string) bool {
 	s := c.manager.Find(networkID)
-	if s == nil {
-		return false
+	stopped := s != nil && s.Quit(reason)
+	for _, id := range c.BouncerNetworkIDs(networkID) {
+		if c.disconnectWithReason(id, reason) {
+			stopped = true
+		}
 	}
-	if !s.Quit("") {
-		return false
+	if stopped {
+		c.refreshConnectionStatus()
 	}
-	c.refreshConnectionStatus()
-	return true
+	return stopped
+}
+
+// CanDisconnect reports whether there is anything to stop: the session is live
+// or, for a bouncer, any network behind it is.
+func (c *Controller) CanDisconnect(networkID string) bool {
+	return c.SessionIsLive(networkID) ||
+		slices.ContainsFunc(c.BouncerNetworkIDs(networkID), c.SessionIsLive)
 }
 
 // SessionIsLive reports whether networkID is registered and its session is not
@@ -2076,7 +2132,7 @@ func (c *Controller) PersistForgetNetwork(networkID string, removeProfile bool) 
 	}
 	collapsed := make([]string, 0, len(c.networkCollapsed))
 	for _, id := range c.collapsedNetworkIDs() {
-		if id == networkID {
+		if id == networkID || isChildIDOf(id, networkID) {
 			continue
 		}
 		collapsed = append(collapsed, id)
@@ -2095,6 +2151,8 @@ func (c *Controller) PersistForgetNetwork(networkID string, removeProfile bool) 
 // mirrors IrcController::setNetworkOrder (`client/src/controller/networks.rs`)
 // plus IrcConnection::persistNetworkOrder.
 func (c *Controller) SetNetworkOrder(order []string) {
+	// A network behind a bouncer has no place of its own to record.
+	order = slices.DeleteFunc(slices.Clone(order), c.isBouncerChild)
 	if stringSlicesEqual(c.networkOrder, order) {
 		return
 	}
@@ -2126,7 +2184,9 @@ func (c *Controller) persistCollapsedNetworks() {
 	savePreferenceList(collapsedNetworksKey, c.collapsedNetworkIDs())
 }
 
-// collapsedNetworkIDs returns the ids currently collapsed, in display order.
+// collapsedNetworkIDs returns the ids currently collapsed, in display order,
+// then the ones behind a saved bouncer that has not listed its networks yet, so
+// a save before that keeps them folded.
 func (c *Controller) collapsedNetworkIDs() []string {
 	order := c.NetworkOrder()
 	ids := make([]string, 0, len(order))
@@ -2135,6 +2195,14 @@ func (c *Controller) collapsedNetworkIDs() []string {
 			ids = append(ids, id)
 		}
 	}
+	unlisted := len(ids)
+	for id := range c.networkCollapsed {
+		if !slices.Contains(order, id) && slices.ContainsFunc(c.storedProfileIDs,
+			func(parent string) bool { return isChildIDOf(id, parent) }) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids[unlisted:])
 	return ids
 }
 

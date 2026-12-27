@@ -4,6 +4,7 @@
 use super::*;
 
 mod apply;
+mod bouncer;
 mod credentials;
 mod fields;
 mod focus;

@@ -105,6 +105,9 @@ impl Core {
         if !self.registration_sent || !self.caps.settled() || self.sasl.pending {
             return;
         }
+        if !self.bind_bouncer_network() {
+            return;
+        }
         self.capability_negotiation_ended = true;
         self.cancel_timer(TimerSlot::Capability);
         self.send_line(b"CAP END\r\n");
@@ -186,6 +189,9 @@ impl Core {
             if !self.caps.enabled().contains(IrcCapability::MemberMetadata) {
                 self.metadata = super::metadata::MetadataCapability::default();
             }
+            if !self.caps.enabled().contains(IrcCapability::BouncerNetworks) {
+                self.forget_bouncer_networks();
+            }
             if !self.replay_enabled(super::events::HistoryKind::Chat) {
                 self.abandon_history_requests();
             }
@@ -217,6 +223,9 @@ impl Core {
             }
             if self.state == SessionState::Registered {
                 self.subscribe_to_member_metadata();
+                if granted.contains(IrcCapability::BouncerNetworks) {
+                    self.request_bouncer_listing();
+                }
             }
             self.end_capability_negotiation();
             return;

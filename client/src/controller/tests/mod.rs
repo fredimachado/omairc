@@ -5,6 +5,8 @@
 
 mod autoaway;
 mod avatars;
+mod bounceredit;
+mod bouncernetworks;
 mod channellist;
 mod chrome;
 mod commands;

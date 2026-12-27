@@ -19,9 +19,7 @@ func (c *Controller) NetworkDisplayName(networkID string) string {
 		if id == networkID {
 			continue
 		}
-		if other := c.manager.Find(id); other != nil {
-			others = append(others, other.Name())
-		}
+		others = append(others, c.networkBaseName(id))
 	}
-	return irc.RosterDisplayName(s.Name(), s.Nick(), others)
+	return irc.RosterDisplayName(c.networkBaseName(networkID), s.Nick(), others)
 }

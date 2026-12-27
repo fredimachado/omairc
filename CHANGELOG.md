@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Connect sheet in both clients has Account and Bouncer network fields,
+  above the passwords. SASL logs in as `account/network` (or the nick when
+  Account is empty), so a soju or ZNC login can pick its upstream network
+  without editing the settings file.
+- Both clients show every network behind a soju login. Save the bouncer with
+  Bouncer network left empty, and each network it has gets its own connection
+  and its own section under the bouncer in the sidebar, with no profile to fill
+  in. Networks added, renamed or removed on the bouncer follow at once. One that
+  the bouncer cannot reach says why under its name. Disconnect and Remove on the
+  bouncer cover its networks. A profile that sets Bouncer network stays that one
+  network.
+- The Connect sheet in both clients adds, changes and removes the networks on a
+  soju bouncer. They are listed under the bouncer, with `+ Add to <bouncer>`
+  after them, and `edit` on one opens it. Apply waits for the bouncer's answer
+  and keeps what you typed, with the reason, when it refuses. A network's server
+  password goes into the system credential store once the bouncer accepts it and
+  never shows in Status.
+- When the network you are connected through comes up or goes down, Status says `Bouncer connected to <network>`
+  or `Bouncer disconnected from <network>`, in place of the `BouncerServ`
+  notice, which soju no longer sends to such a client. A failure still arrives
+  as a `BouncerServ` notice with its reason.
+
+### Changed
+
+- `+ Add network` on the desktop Connect sheet lines up with the network names
+  above it instead of being centred.
+
 ### Fixed
 
 - Remove in the desktop Connect sheet works on any saved network, as it does
@@ -15,6 +44,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the network on screen moves the window to another conversation, or to the
   Status of a network left; removing the last one starts the sheet over as on
   a first run.
+- Tabbing through a saved password on the terminal client's Connect sheet and
+  then applying no longer erases that password, and text pasted into a field is
+  no longer dropped when you apply without leaving the field.
+- The desktop Connect sheet's footer buttons centre their labels. An armed
+  `Remove <name>?` grows to fit the name, up to a limit past which the name
+  ends in `…` and the `?` still shows; a long name was cut with no sign.
+- Applying a change to a connected network's name, icon colour or `Connect
+  automatically on startup` no longer disconnects and reconnects it, in both
+  clients. The session uses none of them; the new name shows at once. Changes
+  to the server, the identity, the autojoin list or a password still reconnect.
+- On a desktop whose keychain answers asynchronously (the Secret Service on
+  Linux), the first Connect of a network with no saved password saved it,
+  then refused with "The saved password could not be read from secure
+  storage." and connected only on a second press. The same happened after
+  changing a saved network's host or username. It now waits for the keychain
+  and connects on the first press.
+- Clicking anywhere on a network's header in the desktop sidebar opens that
+  network's Status, as the highlight under the pointer suggests. Only the icon
+  and the name did before. The chevron still only folds the network, and `edit`
+  still only opens Connect.
 
 ## [1.12.0] - 2026-11-26
 
