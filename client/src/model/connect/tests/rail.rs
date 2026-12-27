@@ -520,3 +520,27 @@ fn discarding_the_first_run_draft_keeps_it_and_its_phase() {
     assert_eq!(state.phase(), DraftPhase::Added);
     assert!(!state.can_add());
 }
+
+/// The sheet gives a new network the first free id, so it can get a removed one's. Nothing
+/// the sheet said about the old network may show on the new one.
+#[test]
+fn a_new_network_with_a_removed_ones_id_starts_clean() {
+    let mut profile = stored("network-1", "Libera", "fred");
+    profile.secret_saved = true;
+    let mut state = ConnectState::from_stored(&[profile]);
+    assert_eq!(state.credential_status(), "password saved securely");
+    state.remove();
+    assert_eq!(
+        state.remove_with_forget(|_| Status::AccessError),
+        RemoveOutcome::Refused
+    );
+    assert_ne!(state.persistence_status(), "");
+
+    state.remove();
+    assert_eq!(state.remove(), RemoveOutcome::Removed("network-1".into()));
+    assert!(state.setup_required());
+    assert_eq!(state.selected(), "network-1", "the id is used again");
+    assert_eq!(state.credential_status(), "");
+    assert_eq!(state.persistence_status(), "");
+    assert!(!state.stops(false).contains(&Stop::ForgetPassword));
+}

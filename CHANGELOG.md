@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the network on screen moves the window to another conversation, or to the
   Status of a network left; removing the last one starts the sheet over as on
   a first run.
+- A network added on the desktop Connect sheet after another was removed no
+  longer shows the removed one's "password saved" line.
 - Tabbing through a saved password on the terminal client's Connect sheet and
   then applying no longer erases that password, and text pasted into a field is
   no longer dropped when you apply without leaving the field.

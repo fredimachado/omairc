@@ -218,3 +218,15 @@ fn a_saved_password_is_forgotten_with_apply() {
     assert_eq!(state.credential_status(), "password changed; apply to save securely");
     assert!(state.bouncer_change().is_some());
 }
+
+#[test]
+fn removing_the_only_bouncer_takes_its_networks_and_starts_over() {
+    let mut state = ConnectState::from_stored(&[stored(SOJU, "Soju", "fred")]);
+    state.sync_bouncers(lists(vec![listed("42", "Libera")]));
+    state.remove();
+    assert_eq!(state.remove(), RemoveOutcome::Removed(SOJU.to_owned()));
+    assert!(state.setup_required());
+    let rows = state.rows();
+    assert_eq!(rows.len(), 1, "only the new draft is left: {rows:?}");
+    assert!(!rows[0].stored && !rows[0].behind_bouncer);
+}

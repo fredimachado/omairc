@@ -693,6 +693,9 @@ impl ConnectState {
             .unwrap_or(0);
         self.saved.remove(index);
         self.bouncers.remove(&removed);
+        // A new network can get this id again, and must not show the old one's password line.
+        self.secrets.remove(&removed);
+        self.persistence.remove(&removed);
         if self.saved.is_empty() {
             // The last network is gone: the sheet starts over as on a first run.
             let first_run = Self::first_run();

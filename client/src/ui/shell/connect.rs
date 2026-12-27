@@ -540,8 +540,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // The controller dropped the selection with the network. The first row left takes
-        // it. With no conversation anywhere, the first network left shows its Status, and
-        // with no network left the window is as on a first run.
+        // it. With no conversation anywhere, a Status that is still there stays, else the
+        // first network left shows its own. With no network left the window is as on a
+        // first run.
         if self.controller.selected().is_none() {
             let fallback = self
                 .sidebar_walk()
@@ -550,10 +551,9 @@ impl Shell {
             if let Some(target) = fallback {
                 self.select(target, cx);
             } else if let Some(other) = self
-                .connect
-                .saved()
-                .iter()
-                .map(|profile| profile.network_id.clone())
+                .status_network()
+                .into_iter()
+                .chain(self.connect.saved().iter().map(|profile| profile.network_id.clone()))
                 .find(|id| self.controller.knows_network(id))
             {
                 self.controller.open_status(&other);

@@ -2,6 +2,7 @@
 //! left, and removing the last one starts the sheet over as on a first run.
 
 use super::fixture::{self, SeededShell};
+use crate::model::connect::ConnectField;
 
 fn open_connect(ui: &mut SeededShell<'_>) {
     ui.cx.update(|window, cx| {
@@ -26,13 +27,42 @@ fn remove_selected(ui: &mut SeededShell<'_>) -> String {
     removed
 }
 
-fn saved_ids_of(shell: &crate::ui::shell::Shell) -> Vec<String> {
-    shell
-        .connect
-        .saved()
-        .iter()
-        .map(|p| p.network_id.clone())
-        .collect()
+/// Every network but `kept` leaves its channels and closes its conversations.
+fn close_all_but(ui: &mut SeededShell<'_>, kept: &str) {
+    let others: Vec<(String, String, String)> = ui.shell.read_with(ui.cx, |shell, _| {
+        shell
+            .controller
+            .conversations()
+            .into_iter()
+            .filter(|row| row.key.network_id != kept)
+            .map(|row| {
+                let nick = shell
+                    .controller
+                    .session(&row.key.network_id)
+                    .map(|session| session.nick())
+                    .unwrap_or_default();
+                (
+                    row.key.network_id.clone(),
+                    row.key.normalized_target.clone(),
+                    nick,
+                )
+            })
+            .collect()
+    });
+    for (network, target, nick) in &others {
+        if target.starts_with('#') {
+            ui.inject(network, &format!(":{nick}!u@h PART {target}"));
+        }
+    }
+    ui.shell.update(ui.cx, |shell, _| {
+        for (network, target, _) in &others {
+            assert!(
+                shell.controller.close_conversation(network, target),
+                "{network} {target} closes"
+            );
+        }
+    });
+    ui.settle();
 }
 
 fn saved_ids(ui: &SeededShell<'_>) -> Vec<String> {
@@ -86,42 +116,7 @@ fn removing_the_shown_network_shows_the_status_of_one_with_no_conversations(
     let shown = ui
         .shell
         .read_with(ui.cx, |shell, _| shell.connect.selected().to_owned());
-    // Every other network leaves its channels and closes its conversations, so none is
-    // left to show.
-    let others: Vec<(String, String, String)> = ui.shell.read_with(ui.cx, |shell, _| {
-        shell
-            .controller
-            .conversations()
-            .into_iter()
-            .filter(|row| row.key.network_id != shown)
-            .map(|row| {
-                let nick = shell
-                    .controller
-                    .session(&row.key.network_id)
-                    .map(|session| session.nick())
-                    .unwrap_or_default();
-                (
-                    row.key.network_id.clone(),
-                    row.key.normalized_target.clone(),
-                    nick,
-                )
-            })
-            .collect()
-    });
-    for (network, target, nick) in &others {
-        if target.starts_with('#') {
-            ui.inject(network, &format!(":{nick}!u@h PART {target}"));
-        }
-    }
-    ui.shell.update(ui.cx, |shell, _| {
-        for (network, target, _) in &others {
-            assert!(
-                shell.controller.close_conversation(network, target),
-                "{network} {target} closes"
-            );
-        }
-    });
-    ui.settle();
+    close_all_but(&mut ui, &shown);
 
     remove_selected(&mut ui);
     let left = saved_ids(&ui);
@@ -133,4 +128,37 @@ fn removing_the_shown_network_shows_the_status_of_one_with_no_conversations(
             "the window shows the Status of the network left"
         );
     });
+}
+
+#[gpui::test]
+fn removing_another_network_keeps_the_status_on_screen(cx: &mut gpui::TestAppContext) {
+    let mut ui = fixture::open(cx);
+    open_connect(&mut ui);
+    ui.cx.update(|window, cx| {
+        ui.shell.update(cx, |shell, cx| {
+            assert!(shell.connect.add());
+            shell.connect.set_text(ConnectField::Host, "irc.third.example");
+            shell.connect.set_text(ConnectField::Nick, "fred");
+            shell.connect_apply(window, cx);
+        });
+    });
+    ui.settle();
+    let ids = saved_ids(&ui);
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    close_all_but(&mut ui, "");
+    // Not the first network, which is where a window with nothing to show goes.
+    let shown = ids[1].clone();
+    ui.shell.update(ui.cx, |shell, _| {
+        assert!(shell.controller.conversations().is_empty());
+        shell.controller.open_status(&shown);
+        assert!(shell.connect.select(&ids[2]) || shell.connect.selected() == ids[2]);
+    });
+    if !ui.connect_open() {
+        open_connect(&mut ui);
+    }
+
+    assert_eq!(remove_selected(&mut ui), ids[2]);
+    assert_eq!(saved_ids(&ui), ids[..2]);
+    let after = ui.shell.read_with(ui.cx, |shell, _| shell.status_network());
+    assert_eq!(after, Some(shown));
 }
