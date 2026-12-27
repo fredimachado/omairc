@@ -1,12 +1,12 @@
 {
-    "version": "1.12.0",
+    "version": "1.13.0",
     "description": "Keyboard-first IRC client for the terminal",
     "homepage": "https://github.com/fredimachado/omairc",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/fredimachado/omairc/releases/download/v1.12.0/omairc-tui-1.12.0-windows-amd64.zip",
-            "hash": "e8e7f5aa2a40241db466458cf9a7b92b6347091e58701d62b76684111dba7a5f"
+            "url": "https://github.com/fredimachado/omairc/releases/download/v1.13.0/omairc-tui-1.13.0-windows-amd64.zip",
+            "hash": "a0d5cd7479ae08518f8ac7f5665214b9cc4fe4d028658f38fa32d590e057f08a"
         }
     },
     "bin": "omairc-tui.exe",

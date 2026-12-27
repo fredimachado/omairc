@@ -2,17 +2,17 @@ class OmaircTui < Formula
   desc "Keyboard-first IRC client for the terminal"
   homepage "https://omairc.app/"
   license "MIT"
-  version "1.12.0"
+  version "1.13.0"
 
   on_macos do
     on_arm do
       url "https://github.com/fredimachado/omairc/releases/download/v#{version}/omairc-tui-#{version}-darwin-arm64.tar.gz"
-      sha256 "4ddc3ee43a12e31ee2e7f247b6eb9b54cf11d05b9259db2b78f8e6bedcb21cd8"
+      sha256 "ef1289a119775b2ff1a52224a773f4cd314fca7e57e37aed33edc9d4ac3d12e4"
     end
 
     on_intel do
       url "https://github.com/fredimachado/omairc/releases/download/v#{version}/omairc-tui-#{version}-darwin-amd64.tar.gz"
-      sha256 "dd2dff479441c762d71f7371c50a7d6a3d8c85f274421c96620acd9d211886f4"
+      sha256 "dd2d036a822f8213626c3831e3d99e5b36b09626cbcf391a15010d6b4c44e0d2"
     end
   end
 
