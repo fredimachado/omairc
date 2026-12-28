@@ -75,7 +75,7 @@ impl Controller {
         if command == Command::Empty {
             return false;
         }
-        let outcome = self.dispatch(surface, &command);
+        let outcome = self.script_line(surface, text).unwrap_or_else(|| self.dispatch(surface, &command));
         match surface {
             ComposerSurface::Conversation => self.report(outcome, &command, surface),
             ComposerSurface::Status => {
@@ -874,7 +874,7 @@ impl Controller {
     }
 
     /// Prints `/pref` output into the selected conversation, or to Status (`echoPrefFeedback`).
-    fn echo_pref_feedback(&mut self, surface: ComposerSurface, text: &str) -> CommandOutcome {
+    pub(super) fn echo_pref_feedback(&mut self, surface: ComposerSurface, text: &str) -> CommandOutcome {
         if surface == ComposerSurface::Conversation {
             if let Some(key) = self.selected.clone() {
                 for line in text.lines() {

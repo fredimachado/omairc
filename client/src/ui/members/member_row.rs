@@ -6,6 +6,7 @@ use crate::model::presence::{
     member_away_chrome_visible, member_presence_dot_visible, photo_for,
 };
 use crate::model::Style;
+use crate::ui::shell::scripts::MenuHandler;
 use crate::ui::widgets::avatar::{avatar_with_presence, AvatarPhotos};
 use crate::ui::widgets::bot_mark::bot_mark;
 use crate::ui::widgets::tooltip::text_tooltip;
@@ -36,6 +37,8 @@ pub struct RowState<'a> {
     pub typing: bool,
     /// The shell's typing pulse, which lights one dot at a time.
     pub typing_phase: u8,
+    /// Off while a sheet or menu is open.
+    pub tips: bool,
 }
 
 /// The hover lines for a member, in Qt's `memberTip` order: the presence word
@@ -70,13 +73,14 @@ pub fn member_tip_lines(member: &MemberView, is_self: bool, away_visible: bool) 
 /// the typing dots while the member types. The status line sits under the
 /// label, muted and 9px. It never dims the row: only the glyph and the label
 /// take the away treatment. A click on anyone but `self_nick` reports the nick
-/// to `on_nick`, which also gets the pointer cursor. Hovering the row shows
-/// `member_tip_lines` as a tooltip.
+/// to `on_nick`, which also gets the pointer cursor. A right click on anyone goes to
+/// `on_menu`. Hovering the row shows `member_tip_lines` as a tooltip.
 pub fn member_row(
     member: &MemberView,
     ix: usize,
     style: &Style,
     on_nick: Handler<String>,
+    on_menu: MenuHandler<String>,
     photos: &AvatarPhotos,
     row: RowState<'_>,
 ) -> impl IntoElement {
@@ -105,7 +109,8 @@ pub fn member_row(
     };
     let hover = to_gpui(style.hover_color());
     let raised = to_gpui(style.raised_color());
-    let tip = member_tip_lines(member, is_self, row.away_visible);
+    // GPUI shows a card whose wait began before a quick right click, over the menu.
+    let tip = if row.tips { member_tip_lines(member, is_self, row.away_visible) } else { Vec::new() };
 
     // The label sizes from its text (`flex_none`) and gives way when the row runs
     // out of room (`flex_shrink`). It must not wrap: a wrapping text's min-content
@@ -164,6 +169,10 @@ pub fn member_row(
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     on_nick(nick.clone(), window, cx);
                 })
+        })
+        .on_mouse_down(MouseButton::Right, {
+            let nick = member.nick.clone();
+            move |press, window, cx| on_menu((nick.clone(), press.position), window, cx)
         })
         .when(!tip.is_empty(), |this| this.tooltip(text_tooltip(tip)))
         .child(

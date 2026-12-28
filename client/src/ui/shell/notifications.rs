@@ -47,6 +47,10 @@ impl Shell {
                 } => self.notifier.notify(&display, &body, &network_id, &display, ""),
             }
         }
+        // The next frame shows it.
+        if self.controller.has_script_question() {
+            cx.notify();
+        }
         let surfaces = self.controller.take_notifications();
         self.retire_wait_for_sent_lines(&surfaces, cx);
         let mut connect_synced = false;

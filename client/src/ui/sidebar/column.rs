@@ -7,6 +7,7 @@ use crate::model::{ConversationRef, Style};
 use crate::ui::scrollbar::{div_vertical_scrollbar, ScrollbarDragCell};
 use crate::ui::sidebar::conversation_row::{conversation_row, RowLook};
 use crate::ui::sidebar::identity_footer::identity_footer;
+use crate::ui::shell::scripts::MenuHandler;
 use crate::ui::sidebar::network_section::network_header;
 use crate::ui::widgets::avatar::AvatarPhotos;
 use crate::ui::widgets::section_heading::{channels_heading, directs_heading};
@@ -56,6 +57,8 @@ pub struct SidebarData<'a> {
     pub on_select: Handler<ConversationRef>,
     /// A direct message row's close control.
     pub on_close: Handler<ConversationRef>,
+    /// A right click on a conversation row.
+    pub on_menu: MenuHandler<ConversationRef>,
     pub on_toggle: Handler<String>,
 }
 
@@ -174,7 +177,7 @@ fn conversation_groups(
                 .and_then(|reference| data.photos.get(reference)),
             bot: conv.bot,
         };
-        conversation_row(target, conv, look, style, on_select.clone(), on_close.clone())
+        conversation_row(target, conv, look, style, on_select.clone(), on_close.clone(), data.on_menu.clone())
     };
     let channels: Vec<&ConversationRow> = rows.iter().copied().filter(|c| !c.direct).collect();
     let directs: Vec<&ConversationRow> = rows.iter().copied().filter(|c| c.direct).collect();

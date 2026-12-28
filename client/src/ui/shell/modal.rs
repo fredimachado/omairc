@@ -11,6 +11,7 @@ use crate::model::jump::{JumpKind, JumpTarget, JumpView};
 use crate::model::links::{LinkKind, LinkTarget};
 use crate::model::nick_pick::NickTarget;
 use crate::model::search::SearchHit;
+use crate::scripting::host::Question;
 use crate::ui::sheets::about::{AboutEvent, AboutSheet};
 use crate::ui::sheets::channel_list::ChannelListSource;
 use crate::ui::sheets::channel_open::{ChannelOpenEvent, ChannelOpenSheet};
@@ -19,6 +20,7 @@ use crate::ui::sheets::inbox::{render_inbox_sheet, InboxEvent, InboxSheet};
 use crate::ui::sheets::jump::JumpSource;
 use crate::ui::sheets::link::LinkSource;
 use crate::ui::sheets::nick::NickSource;
+use crate::ui::sheets::script::{ScriptMenu, ScriptQuestion};
 use crate::ui::sheets::search::SearchSource;
 use crate::ui::shell::search::SearchRun;
 use crate::ui::sheets::shortcuts::{ShortcutsEvent, ShortcutsSheet};
@@ -68,6 +70,16 @@ pub enum ActiveModal {
         sheet: Entity<FilterSheet<ChannelListSource>>,
         _subscriptions: Vec<Subscription>,
     },
+    ScriptMenu {
+        menu: Entity<ScriptMenu>,
+        _subscriptions: Vec<Subscription>,
+    },
+    ScriptQuestion {
+        sheet: Entity<ScriptQuestion>,
+        /// Taken when it is answered.
+        question: Option<Question>,
+        _subscriptions: Vec<Subscription>,
+    },
 }
 
 impl ActiveModal {
@@ -82,6 +94,8 @@ impl ActiveModal {
             Self::About { .. } => Sheet::About,
             Self::ChannelOpen { .. } => Sheet::ChannelOpen,
             Self::ChannelList { .. } => Sheet::ChannelList,
+            Self::ScriptMenu { .. } => Sheet::ScriptMenu,
+            Self::ScriptQuestion { .. } => Sheet::ScriptQuestion,
         }
     }
 }
@@ -196,7 +210,9 @@ impl Shell {
     /// Drops the open sheet. Focus goes back to the composer, or to Connect when
     /// that sheet is open under it, so keys never reach the composer behind the veil.
     pub fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.modal = None;
+        if let Some(ActiveModal::ScriptQuestion { question: Some(question), .. }) = self.modal.take() {
+            self.controller.answer_script_question(question, None);
+        }
         if self.connect_open {
             self.connect.restore_focus();
         } else {
@@ -217,6 +233,8 @@ impl Shell {
             ActiveModal::About { sheet, .. } => sheet.clone().into_any_element(),
             ActiveModal::ChannelOpen { sheet, .. } => sheet.clone().into_any_element(),
             ActiveModal::ChannelList { sheet, .. } => render_filter_sheet(sheet, cx),
+            ActiveModal::ScriptMenu { menu, .. } => menu.clone().into_any_element(),
+            ActiveModal::ScriptQuestion { sheet, .. } => sheet.clone().into_any_element(),
         })
     }
 

@@ -97,6 +97,10 @@ impl Shell {
             return false;
         }
         let text = self.composer_text(cx);
+        // `/hi` from a script is whole, even though the popup offers `/highlight`.
+        if self.controller.is_script_command(&text) {
+            return false;
+        }
         let Some(next) = self.slash.enter(&text) else {
             return false;
         };

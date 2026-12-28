@@ -21,6 +21,14 @@ pub struct IrcPrefixChange {
     grant: bool,
 }
 
+/// One letter of a MODE line, with the parameter it took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IrcModeChange<'a> {
+    pub letter: char,
+    pub grant: bool,
+    pub parameter: Option<&'a str>,
+}
+
 impl IrcPrefixChange {
     pub fn nick(&self) -> &str {
         &self.nick
@@ -244,7 +252,6 @@ impl IrcServerFeatures {
     }
 
     /// CHANMODES group B, the modes that always take a parameter.
-    #[cfg(test)]
     pub fn chan_modes_b(&self) -> &str {
         &self.chan_modes[1]
     }
@@ -321,44 +328,46 @@ impl IrcServerFeatures {
     /// Derives the rank grants and revokes from one MODE line, consuming the
     /// parameters that non-rank modes take as it walks the letters.
     pub fn prefix_changes<S: AsRef<str>>(&self, mode: &str, arguments: &[S]) -> Vec<IrcPrefixChange> {
+        self.mode_changes(mode, arguments)
+            .into_iter()
+            .filter(|change| self.rule_for(change.letter as u8) == ModeParamRule::Prefix)
+            .filter_map(|change| {
+                Some(IrcPrefixChange {
+                    nick: change.parameter?.to_owned(),
+                    letter: change.letter.to_ascii_lowercase() as u8,
+                    grant: change.grant,
+                })
+            })
+            .collect()
+    }
+
+    /// Splits one MODE line into its letters, each with the parameter it takes.
+    pub fn mode_changes<'a, S: AsRef<str>>(&self, mode: &str, arguments: &'a [S]) -> Vec<IrcModeChange<'a>> {
         let mut changes = Vec::new();
         let mut grant = true;
-        let mut argument = 0;
+        let mut arguments = arguments.iter().map(AsRef::as_ref);
         for &raw in mode.as_bytes() {
             match raw {
-                b'+' => {
-                    grant = true;
-                    continue;
+                b'+' => grant = true,
+                b'-' => grant = false,
+                _ => {
+                    let takes = match self.rule_for(raw) {
+                        ModeParamRule::Prefix | ModeParamRule::Always => true,
+                        ModeParamRule::SetOnly => grant,
+                        _ => false,
+                    };
+                    let parameter = if takes { arguments.next() } else { None };
+                    changes.push(IrcModeChange { letter: raw as char, grant, parameter });
                 }
-                b'-' => {
-                    grant = false;
-                    continue;
-                }
-                _ => {}
-            }
-
-            let letter = raw.to_ascii_lowercase();
-            let rule = self.rule_for(raw);
-            if rule == ModeParamRule::Prefix {
-                let Some(nick) = arguments.get(argument) else {
-                    continue;
-                };
-                changes.push(IrcPrefixChange {
-                    nick: nick.as_ref().to_owned(),
-                    letter,
-                    grant,
-                });
-                argument += 1;
-                continue;
-            }
-
-            let consumes = rule == ModeParamRule::Always
-                || (rule == ModeParamRule::SetOnly && grant);
-            if consumes && argument < arguments.len() {
-                argument += 1;
             }
         }
         changes
+    }
+
+    /// Whether `ranks` holds channel operator or anything PREFIX puts above it.
+    pub fn is_operator(&self, ranks: IrcPrefixSet) -> bool {
+        let operator = self.prefix_pairs.iter().position(|pair| pair.mode == b'o');
+        operator.is_some_and(|operator| self.rank_priority(ranks) <= operator)
     }
 
     /// Returns `ranks` with `change` applied. Applying a change twice is the same as once.

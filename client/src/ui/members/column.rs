@@ -3,6 +3,7 @@ use gpui::{div, prelude::*, Entity, FocusHandle, MouseButton, ScrollHandle};
 use crate::irc::reducer::MemberView;
 use crate::model::Style;
 use crate::ui::members::member_row::{member_row, RowState};
+use crate::ui::shell::scripts::MenuHandler;
 use crate::ui::scrollbar::{div_vertical_scrollbar, ScrollbarDragCell};
 use crate::ui::widgets::avatar::AvatarPhotos;
 use crate::ui::Handler;
@@ -20,6 +21,8 @@ pub struct MembersData<'a> {
     pub self_nick: &'a str,
     /// A member row click: opens or selects that nick's DM.
     pub on_nick: Handler<String>,
+    /// A right click on a member row.
+    pub on_menu: MenuHandler<String>,
     /// The `ONLINE - N` heading's click: opens the Nick sheet.
     pub on_heading: Handler<()>,
     pub focus: &'a FocusHandle,
@@ -36,6 +39,8 @@ pub struct MembersData<'a> {
     pub typing_phase: u8,
     /// Whether away-notify is on for the channel's network (`HasAwayPresence`).
     pub away_visible: bool,
+    /// Whether hovering a row shows its card.
+    pub tips: bool,
 }
 
 /// The right-hand member panel for a channel (`client/src/ui/members/`). `host` is
@@ -54,6 +59,7 @@ pub fn render_members<V: 'static>(
         people,
         self_nick,
         on_nick,
+        on_menu,
         on_heading,
         focus,
         cursor,
@@ -62,6 +68,7 @@ pub fn render_members<V: 'static>(
         typing,
         typing_phase,
         away_visible,
+        tips,
     } = data;
     let heading_color = to_gpui(style.muted_color());
     let ink = to_gpui(style.ink_color());
@@ -113,10 +120,11 @@ pub fn render_members<V: 'static>(
                                 current: cursor == Some(ix),
                                 avatars,
                                 away_visible,
+                                tips,
                                 typing: typing.contains(&member.nick),
                                 typing_phase,
                             };
-                            member_row(member, ix, style, on_nick.clone(), photos, row)
+                            member_row(member, ix, style, on_nick.clone(), on_menu.clone(), photos, row)
                         })),
                 )
                 .child(div_vertical_scrollbar(scroll, style, host, drag.clone())),

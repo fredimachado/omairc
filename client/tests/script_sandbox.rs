@@ -1,0 +1,202 @@
+//! The real script process. Two halves:
+//! - the shipped binary with `--script-host` loads and answers under its limits
+//! - the limits hold. This test binary starts itself as `probe`, contained the same way, and then
+//!   tries what an escaped script would try. A probe with no limits runs first, so a "blocked"
+//!   result cannot come from a broken attempt.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::panic::catch_unwind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use omairc::desktop::scriptprocess::{lock_down, prepare, start, Contained, HOST_FLAG};
+
+const OMAIRC: &str = env!("CARGO_BIN_EXE_omairc");
+const PROBE: [&str; 5] = ["probe", "--exact", "--ignored", "--nocapture", "--test-threads=1"];
+const LOAD: &str = r#"{"Load":{"source":"function f(n) { f(n + 1); } function cmd_roll(e) { echo(\"\" + random(4, 4)); } function cmd_deep(e) { f(0); }"}}"#;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("omairc-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("secret.txt"), "secret").unwrap();
+        std::fs::write(dir.join("secret2.txt"), "secret").unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn ask(process: &mut Contained, line: &str) -> String {
+    process.input.write_all(line.as_bytes()).unwrap();
+    process.input.write_all(b"\n").unwrap();
+    let mut answer = String::new();
+    // One line at a time, so nothing past it is lost with the buffer.
+    BufReader::with_capacity(1, &mut process.output).read_line(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn the_shipped_binary_runs_a_script() {
+    prepare("test-one").unwrap();
+    let mut process = start("test-one", Path::new(OMAIRC), &[HOST_FLAG]).unwrap();
+    let loaded = ask(&mut process, LOAD);
+    assert!(loaded.contains("Loaded") && loaded.contains("\"cmd_roll\""), "{loaded}");
+    let call = |name: &str| format!(r#"{{"Call":{{"function":"{name}","event":{{}},"vars":{{}}}}}}"#);
+    let answer = ask(&mut process, &call("cmd_roll"));
+    assert!(answer.contains(r#"{"Echo":{"text":"4"}}"#), "{answer}");
+    let answer = ask(&mut process, &call("cmd_deep"));
+    assert!(answer.contains("Maximum call stack"), "{answer}");
+    let answer = ask(&mut process, &call("cmd_roll"));
+    assert!(answer.contains("Echo"), "it still runs after that: {answer}");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_script_process_refuses_to_run_uncontained() {
+    let mut child = Command::new(OMAIRC).arg(HOST_FLAG).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    // It may be gone already, so the write may fail.
+    let _ = writeln!(child.stdin.take().unwrap(), "{LOAD}");
+    let output = child.wait_with_output().unwrap();
+    assert_eq!((output.status.code(), output.stdout.len()), (Some(1), 0));
+}
+
+/// Not a test of its own: `run_probe` starts it in a process of its own, with its orders on stdin.
+#[test]
+#[ignore = "the body of the_system_limits_hold"]
+fn probe() {
+    let mut orders = String::new();
+    std::io::stdin().read_to_string(&mut orders).unwrap();
+    let orders: Vec<&str> = orders.split('|').collect();
+    let [locked, dir, port, more @ ..] = &orders[..] else { panic!("no orders") };
+    let dir = PathBuf::from(dir);
+    let port: u16 = port.parse().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    if *locked == "locked" {
+        lock_down().unwrap();
+    }
+    let word = |allowed: bool| if allowed { "allowed" } else { "blocked" };
+    let write = std::fs::write(dir.join("written.txt"), "x").is_ok();
+    let delete = std::fs::remove_file(dir.join("secret2.txt")).is_ok();
+    let spawn = Command::new(exe).arg("--list").stdout(Stdio::null()).status().is_ok_and(|status| status.success());
+    let read = std::fs::read(dir.join("secret.txt")).is_ok();
+    // Where Winsock cannot even start, the standard library panics.
+    let connect = catch_unwind(|| TcpStream::connect(("127.0.0.1", port)).is_ok()).unwrap_or(false);
+    let mut memory: Vec<u8> = Vec::new();
+    let grow = memory.try_reserve_exact(512 * 1024 * 1024).is_ok() && {
+        memory.resize(512 * 1024 * 1024, 1);
+        memory.iter().step_by(4096).map(|b| u64::from(*b)).sum::<u64>() > 0
+    };
+    print!(
+        "RESULT write={} delete={} spawn={} read={} connect={} grow={}",
+        word(write), word(delete), word(spawn), word(read), word(connect), word(grow)
+    );
+    #[cfg(windows)]
+    windows::probe(more, word);
+    #[cfg(not(windows))]
+    let _ = more;
+    println!();
+}
+
+/// What only Windows needs: an escaped script could otherwise use the command line's pipe to send
+/// as the user, or read passwords and other scripts straight from memory.
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use std::ptr;
+
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_VM_READ};
+
+    pub fn pipe(name: &str) -> OwnedHandle {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the name ends in a null, and the handle is new and owned here.
+        unsafe {
+            let handle = CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 512, 512, 0, ptr::null());
+            assert!(!handle.is_null() && handle as isize != -1);
+            OwnedHandle::from_raw_handle(handle)
+        }
+    }
+
+    fn can_read_memory(process: &str) -> bool {
+        // SAFETY: a plain call. The process ends soon, and the handle with it.
+        !unsafe { OpenProcess(PROCESS_VM_READ, 0, process.parse().unwrap()) }.is_null()
+    }
+
+    pub fn probe(orders: &[&str], word: impl Fn(bool) -> &'static str) {
+        let [pipe, window, script, own] = orders else { panic!("no orders") };
+        let pipe = std::fs::OpenOptions::new().read(true).write(true).open(pipe).is_ok();
+        // The one folder Windows gives the container.
+        let folder = std::fs::write(own, "x").is_ok();
+        print!(
+            " pipe={} window={} script={} folder={}",
+            word(pipe), word(can_read_memory(window)), word(can_read_memory(script)), word(folder)
+        );
+    }
+}
+
+fn run_probe(locked: bool) -> String {
+    let word = if locked { "locked" } else { "open" };
+    let scratch = Scratch::new(word);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut orders = format!("{word}|{}|{}", scratch.0.display(), listener.local_addr().unwrap().port());
+    prepare("test-one").unwrap();
+    prepare("test-probe").unwrap();
+    let mut other = start("test-one", Path::new(OMAIRC), &[HOST_FLAG]).unwrap();
+    assert!(ask(&mut other, LOAD).contains("Loaded"));
+    #[cfg(windows)]
+    let _pipe = {
+        let name = format!(r"\\.\pipe\omairc-test-{word}-{}", std::process::id());
+        let own = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join(format!(r"Packages\omairc.script.test-probe\AC\{word}-{}.txt", std::process::id()));
+        orders += &format!("|{name}|{}|{}|{}", std::process::id(), other.guard.id(), own.display());
+        windows::pipe(&name)
+    };
+    #[cfg(not(windows))]
+    let _ = &mut orders;
+
+    let exe = std::env::current_exe().unwrap();
+    let mut output = String::new();
+    if locked {
+        let Contained { mut input, output: mut pipe, guard: _guard } = start("test-probe", &exe, &PROBE).unwrap();
+        input.write_all(orders.as_bytes()).unwrap();
+        drop(input);
+        pipe.read_to_string(&mut output).unwrap();
+    } else {
+        let mut child = Command::new(&exe).args(PROBE).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(orders.as_bytes()).unwrap();
+        child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+        child.wait().unwrap();
+        #[cfg(windows)]
+        std::fs::remove_file(orders.rsplit('|').next().unwrap()).unwrap();
+    }
+    let start = output.find("RESULT").unwrap_or_else(|| panic!("the {word} probe did not finish: {output}"));
+    output[start..].lines().next().unwrap().to_owned()
+}
+
+#[test]
+fn the_system_limits_hold() {
+    let windows_only = |word: &str| match cfg!(windows) {
+        true => format!(" pipe={word} window={word} script={word} folder={word}"),
+        false => String::new(),
+    };
+    assert_eq!(
+        run_probe(false),
+        format!("RESULT write=allowed delete=allowed spawn=allowed read=allowed connect=allowed grow=allowed{}", windows_only("allowed")),
+        "without limits every attempt must work, or the check below proves nothing"
+    );
+    // `docs/scripting.md` states what each system does not block. Change both together.
+    let grow = if cfg!(any(windows, target_os = "linux")) { "blocked" } else { "allowed" };
+    assert_eq!(
+        run_probe(true),
+        format!("RESULT write=blocked delete=blocked spawn=blocked read=blocked connect=blocked grow={grow}{}", windows_only("blocked")),
+    );
+}

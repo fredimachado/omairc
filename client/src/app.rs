@@ -118,6 +118,11 @@ mod console {
 }
 
 pub fn run() {
+    // A script's process never reaches the window, the CLI or the user's files.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == crate::desktop::scriptprocess::HOST_FLAG) {
+        std::process::exit(crate::desktop::scriptprocess::run_host());
+    }
+
     #[cfg(windows)]
     console::attach_parent_console();
 
@@ -219,6 +224,9 @@ pub fn run() {
                     let shell = cx.new(|cx| {
                         Shell::new(cx, smoke, demo_server, net.clone(), activation_tx.clone())
                     });
+                    if let Some(scripts) = crate::desktop::scriptprocess::user_scripts(demo_server) {
+                        shell.update(cx, |shell, _| shell.controller.enable_scripts(scripts));
+                    }
                     if let Some(activation) = pending_activation {
                         let _ = activation_tx.send_blocking(activation);
                     }

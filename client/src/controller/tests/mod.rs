@@ -38,6 +38,8 @@ mod playback;
 mod readmarker;
 mod readmarker_viewport;
 mod replies;
+mod examplescripts;
+mod scripts;
 mod scrollplace;
 mod search;
 mod selection;
