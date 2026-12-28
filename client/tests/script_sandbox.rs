@@ -80,10 +80,21 @@ fn probe() {
     let port: u16 = port.parse().unwrap();
     let exe = std::env::current_exe().unwrap();
     if *locked == "locked" {
+        #[cfg(unix)]
+        omairc::desktop::scriptprocess::lock_files().unwrap();
         lock_down().unwrap();
     }
     let word = |allowed: bool| if allowed { "allowed" } else { "blocked" };
     let write = std::fs::write(dir.join("written.txt"), "x").is_ok();
+    // By name, where the system can: it takes no descriptor.
+    #[cfg(unix)]
+    let empty = {
+        let path = std::ffi::CString::new(dir.join("secret2.txt").to_str().unwrap()).unwrap();
+        // SAFETY: a plain call with a path that ends in a null.
+        unsafe { libc::truncate(path.as_ptr(), 0) == 0 }
+    };
+    #[cfg(windows)]
+    let empty = std::fs::File::create(dir.join("secret2.txt")).is_ok();
     let delete = std::fs::remove_file(dir.join("secret2.txt")).is_ok();
     let spawn = Command::new(exe).arg("--list").stdout(Stdio::null()).status().is_ok_and(|status| status.success());
     let read = std::fs::read(dir.join("secret.txt")).is_ok();
@@ -95,8 +106,8 @@ fn probe() {
         memory.iter().step_by(4096).map(|b| u64::from(*b)).sum::<u64>() > 0
     };
     print!(
-        "RESULT write={} delete={} spawn={} read={} connect={} grow={}",
-        word(write), word(delete), word(spawn), word(read), word(connect), word(grow)
+        "RESULT write={} empty={} delete={} spawn={} read={} connect={} grow={}",
+        word(write), word(empty), word(delete), word(spawn), word(read), word(connect), word(grow)
     );
     #[cfg(windows)]
     windows::probe(more, word);
@@ -190,13 +201,13 @@ fn the_system_limits_hold() {
     };
     assert_eq!(
         run_probe(false),
-        format!("RESULT write=allowed delete=allowed spawn=allowed read=allowed connect=allowed grow=allowed{}", windows_only("allowed")),
+        format!("RESULT write=allowed empty=allowed delete=allowed spawn=allowed read=allowed connect=allowed grow=allowed{}", windows_only("allowed")),
         "without limits every attempt must work, or the check below proves nothing"
     );
     // `docs/scripting.md` states what each system does not block. Change both together.
     let grow = if cfg!(any(windows, target_os = "linux")) { "blocked" } else { "allowed" };
     assert_eq!(
         run_probe(true),
-        format!("RESULT write=blocked delete=blocked spawn=blocked read=blocked connect=blocked grow={grow}{}", windows_only("blocked")),
+        format!("RESULT write=blocked empty=blocked delete=blocked spawn=blocked read=blocked connect=blocked grow={grow}{}", windows_only("blocked")),
     );
 }

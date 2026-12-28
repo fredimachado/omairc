@@ -41,6 +41,10 @@ pub fn user_scripts(demo: bool) -> Option<ScriptHost> {
 
 /// What `HOST_FLAG` runs. Returns the exit code.
 pub fn run_host() -> i32 {
+    #[cfg(unix)]
+    if lock_files().is_err() {
+        return 1;
+    }
     let served = std::thread::Builder::new().stack_size(STACK_BYTES).spawn(|| {
         lock_down()?;
         engine::serve(io::stdin(), io::stdout());
@@ -182,6 +186,41 @@ pub fn lock_down() -> io::Result<()> {
     windows::drop_integrity()
 }
 
+/// Gives up every file, by name too: deleting or emptying one takes no descriptor, so `lock_down`
+/// does not stop it. It holds for this thread and those it starts, so the first thread calls it.
+/// Kernels before 6.2 do not know all of these rights and refuse, and then no script starts.
+#[cfg(target_os = "linux")]
+pub fn lock_files() -> io::Result<()> {
+    /// `LANDLOCK_ACCESS_FS_EXECUTE` up to `LANDLOCK_ACCESS_FS_TRUNCATE`.
+    const EVERY_RIGHT: u64 = (1 << 15) - 1;
+    let done = |result: libc::c_long| if result < 0 { Err(io::Error::last_os_error()) } else { Ok(result) };
+    // SAFETY: plain system calls. The rule set is the first field of its struct, with its size,
+    // and names no exception. Its descriptor is new, and closed here.
+    unsafe {
+        done(libc::c_long::from(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)))?;
+        let size = std::mem::size_of::<u64>();
+        let rules = done(libc::syscall(libc::SYS_landlock_create_ruleset, &EVERY_RIGHT as *const u64, size, 0))?;
+        let locked = done(libc::syscall(libc::SYS_landlock_restrict_self, rules, 0));
+        libc::close(rules as libc::c_int);
+        locked.map(|_| ())
+    }
+}
+
+/// Gives up every file, by name too: deleting or emptying one takes no descriptor, so `lock_down`
+/// does not stop it. The system's own sandbox refuses all it can, for the whole process.
+#[cfg(target_os = "macos")]
+pub fn lock_files() -> io::Result<()> {
+    extern "C" {
+        fn sandbox_init(profile: *const libc::c_char, flags: u64, error: *mut *mut libc::c_char) -> libc::c_int;
+    }
+    let mut error = std::ptr::null_mut();
+    // SAFETY: the profile ends in a null. The error text is left to the process, which then ends.
+    match unsafe { sandbox_init(c"(version 1)(deny default)".as_ptr(), 0, &mut error) } {
+        0 => Ok(()),
+        _ => Err(io::Error::other("the sandbox refused its profile")),
+    }
+}
+
 /// Gives up what this process does not need, for good. With no descriptor left to open, it can
 /// open no file and no socket. The three it has are its pipes.
 /// `shortcut: macOS does not cap memory, until a limit it honors is found`
@@ -194,12 +233,7 @@ pub fn lock_down() -> io::Result<()> {
             libc::close(descriptor);
         }
         #[cfg(target_os = "linux")]
-        {
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            limit(libc::RLIMIT_DATA, MEMORY_BYTES as libc::rlim_t)?;
-        }
+        limit(libc::RLIMIT_DATA, MEMORY_BYTES as libc::rlim_t)?;
         limit(libc::RLIMIT_CORE, 0)?;
         limit(libc::RLIMIT_FSIZE, 0)?;
         limit(libc::RLIMIT_NPROC, 0)?;
