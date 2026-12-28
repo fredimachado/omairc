@@ -234,3 +234,24 @@ fn a_menu_entry_acts_on_the_nick_it_was_opened_on() {
     until(&mut fixture, |f| shows(f, "in #desktop"));
     assert_eq!(deeds(&fixture), ["MODE #omarchy +v bob"]);
 }
+
+/// Everything a script may be allowed, which leaves out what no script gets.
+#[test]
+fn a_script_allowed_everything_still_gets_no_services() {
+    let (mut fixture, _dir) = with_script(EngineThread, &format!("function cmd_go(e) {{ say(\"omarchy\", \"NickServ\", \"identify x\"); say(\"omarchy\", \"bob\", \"hi\"); }}{ECHO_ALL}"));
+    for _ in 0..2 {
+        assert!(fixture.controller.submit(ComposerSurface::Conversation, "/script dangerously-allow-all"));
+    }
+    until(&mut fixture, |f| shows(f, "s is running, allowed everything"));
+    let nick = fixture.controller.current_nick_for(OMARCHY);
+    fixture.deliver(OMARCHY, &format!(":NickServ!s@services.host PRIVMSG {nick} :your password"));
+    fixture.deliver(OMARCHY, ":bob!b@host PRIVMSG #omarchy :hello");
+    until(&mut fixture, |f| shows(f, "[s] text #omarchy bob: hello"));
+    fixture.clear_frames(OMARCHY);
+    assert!(fixture.controller.submit(ComposerSurface::Conversation, "/go"));
+    until(&mut fixture, |f| !sent(f).is_empty());
+    assert!(sent(&fixture).iter().all(|frame| frame.contains("PRIVMSG bob :hi")), "{:?}", sent(&fixture));
+    assert!(!shows(&fixture, "[s] text NickServ"));
+    assert!(fixture.controller.submit(ComposerSurface::Conversation, "/script dangerously-allow-all off"));
+    until(&mut fixture, |f| shows(f, "Scripts need your approval again"));
+}

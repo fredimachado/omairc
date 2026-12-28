@@ -356,10 +356,12 @@ impl Controller {
         let now = Instant::now();
         let lines = match args.split_once(' ').map(|(verb, name)| (verb, name.trim())) {
             Some(("allow", name)) => host.allow(name, |network| self.script_network(network), now),
+            None if args == "dangerously-allow-all" => host.allow_all(now),
+            Some(("dangerously-allow-all", "off")) => host.stop_allowing_all(now),
             Some(("stop", name)) => vec![host.revoke(name)],
             Some(("reload", name)) => vec![host.reload(name, now)],
             None if args.is_empty() => host.list(),
-            _ => vec!["Usage: /script [allow|stop|reload <name>]".to_owned()],
+            _ => vec!["Usage: /script [allow|stop|reload <name>], or /script dangerously-allow-all [off]".to_owned()],
         };
         self.scripts = Some(host);
         lines

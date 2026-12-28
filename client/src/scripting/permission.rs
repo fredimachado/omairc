@@ -52,6 +52,9 @@ pub enum Rule {
     Ask,
     /// Requests to this one host.
     Web(String),
+    /// Every permission, everywhere. No header can ask for it: only the user gives it, with
+    /// `/script dangerously-allow-all`.
+    Everything,
 }
 
 impl std::fmt::Display for Rule {
@@ -65,6 +68,7 @@ impl std::fmt::Display for Rule {
             Rule::Menu => write!(f, "add entries to the right-click menus"),
             Rule::Ask => write!(f, "ask you questions when you use it"),
             Rule::Web(host) => write!(f, "send web requests to {host}, which can carry anything it knows"),
+            Rule::Everything => write!(f, "do everything, everywhere"),
         }
     }
 }
@@ -173,11 +177,17 @@ impl Place {
     }
 }
 
+/// Whether `rules` hold `wanted`, a permission that is about no place.
+pub fn holds(rules: &[Rule], wanted: &Rule) -> bool {
+    rules.iter().any(|rule| rule == wanted || *rule == Rule::Everything)
+}
+
 /// Whether `rules`, with networks as ids, allow `access` at `place`. `here` is the
 /// conversation of the command being answered, if one is.
 pub fn allows(rules: &[Rule], access: Access, place: &Place, here: Option<&Place>) -> bool {
     rules.iter().any(|rule| match rule {
         Rule::Here(granted) => *granted == access && here.is_some_and(|here| here.same(place)),
+        Rule::Everything => true,
         Rule::Menu | Rule::Ask | Rule::Web(_) => false,
         Rule::On { access: granted, network, scope } => {
             *granted == access

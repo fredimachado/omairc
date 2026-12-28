@@ -35,6 +35,8 @@ $env:OMAIRC_SCRIPTS_DIR = "$PWD\docs\scripts"; cargo run --manifest-path client/
 | `/script allow <name>` | Shows what the script asks for. Typed again, allows exactly that |
 | `/script stop <name>` | Stops the script, withdraws its approval and deletes its variables |
 | `/script reload <name>` | Starts a stopped script again |
+| `/script dangerously-allow-all` | Allows every script everything, for good. See [below](#allowing-everything) |
+| `/script dangerously-allow-all off` | Goes back to asking |
 
 There is no command that runs code from the composer or loads a script from a URL.
 
@@ -70,6 +72,26 @@ No permission includes another. A script that may moderate a channel cannot spea
 Kicks and modes work only if you have the rank for them. The server decides, as it does
 when you type the command. A channel a script joins is joined again on the next start,
 like one you join yourself.
+
+### Allowing everything
+
+`/script dangerously-allow-all` gives every script in the folder every permission, on every
+network, and ignores what their headers ask for. Omairc shows a warning once. Type it again to
+agree, and it never asks after that: scripts you add later and every edit run at once, also
+after a restart.
+
+Any file that lands in the folder can then read all your conversations, write to anybody in
+your name and send what it reads to any web site, whoever put it there. Use it only when you
+have read every script in the folder, and nobody else can write to it.
+
+The sandbox and the limits stay. Scripts still have no files, no programs and no raw network,
+cannot reach services such as NickServ or addresses on your own network, and can ask a
+question only after you use them. `/script` starts with DANGER while this is on. `/script stop`
+then stops a script only until you save it or open Omairc again, so move a script you do not
+want out of the folder.
+
+`/script dangerously-allow-all off` goes back to asking. A script you had allowed on its own
+goes on with only that.
 
 ## What a script can do
 
@@ -197,7 +219,7 @@ a browser or Node. There is no `require`, `import`, `fetch`, `setTimeout` or `pr
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Start programs | blocked | blocked | blocked |
-| Write or delete files | blocked | blocked | blocked |
+| Write, empty or delete files | blocked | blocked | blocked |
 | Read your files | blocked | blocked | blocked |
 | Open sockets | blocked | blocked | blocked |
 | Memory | 128 MB | 128 MB | **not capped** |
@@ -214,8 +236,11 @@ then about 10 ms each). Omairc does that on a thread, after you allow a script, 
 and an empty folder, `%LOCALAPPDATA%\Packages\omairc.script.<name>`.
 
 `client/tests/script_sandbox.rs` tries each of these with and without the limits.
-It passed on Windows 11. On Linux, the same limit calls passed in a small separate
-program (Ubuntu, WSL), not yet in Omairc itself. The macOS column has not been run.
+CI runs it on all three systems.
+
+On Linux, Landlock takes away every file, which needs kernel 6.2 or later. On an older kernel
+no script starts. A script that broke out could still change the permissions of a file you own.
+On macOS the system's own sandbox does it.
 
 These OS limits matter only if QuickJS itself has a hole, because scripts have no call
 that touches files or sockets. QuickJS is C code, and holes have been found in it, so
@@ -256,8 +281,7 @@ What checking QuickJS 0.18 turned up:
 
 ## Before this ships
 
-- Run `client/tests/script_sandbox.rs` on Linux and macOS.
 - Windows: delete a script's container when the script goes, and all of them on uninstall.
-- Linux: add a seccomp filter. macOS: add a memory cap.
+- Linux: add a seccomp filter, which would also cover file permissions. macOS: add a memory cap.
 - Complete script commands in the slash popup.
 - Decide whether the TUI gets it. That needs a JavaScript interpreter for Go.

@@ -16,11 +16,13 @@ use crate::storage::atomicwrite::write_atomic;
 use crate::storage::lists::ListBacking;
 
 use super::link::{Launcher, Link, WebReply};
-use super::permission::{allows, parse_header, web_host, Access, Place, Rule};
+use super::permission::{allows, holds, parse_header, web_host, Access, Place, Rule};
 use super::protocol::{
     vars_fit, Action, AskKind, Fields, FromScript, ToScript, MAX_ACTIONS,
     MAX_SOURCE_BYTES, MAX_TIMERS, MAX_VARS_BYTES,
 };
+
+mod approval;
 
 /// How often the folder is read again.
 const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -262,6 +264,9 @@ fn menu_label(function: &str) -> Option<(MenuPlace, String)> {
     Some((place, label))
 }
 
+/// The name the grant for every script is kept under. No script can have it (`usable_name`).
+const ALL: &str = "*";
+
 /// What the user allowed one script: the header lines shown to them, and the same with ids.
 type Grant = Vec<(Rule, Rule)>;
 
@@ -275,6 +280,8 @@ pub struct ScriptHost {
     next_scan: Option<Instant>,
     notices: Vec<String>,
     question: Option<Question>,
+    /// Whether `allow_all` has shown its warning.
+    all_shown: bool,
 }
 
 impl ScriptHost {
@@ -304,6 +311,7 @@ impl ScriptHost {
             next_scan: None,
             notices: Vec::new(),
             question: None,
+            all_shown: false,
         }
     }
 
@@ -363,7 +371,7 @@ impl ScriptHost {
     fn web_get(&mut self, name: &str, url: &str, function: String, origin: Origin, now: Instant) {
         let Some(script) = self.scripts.get_mut(name) else { return };
         let Some(runner) = &script.running else { return };
-        let allowed = web_host(url).filter(|host| runner.rules.contains(&Rule::Web(host.clone())));
+        let allowed = web_host(url).filter(|host| holds(&runner.rules, &Rule::Web(host.clone())));
         let Some(host) = allowed else {
             script.report(name, "it may ask only the hosts in its // @web lines, over https", &mut self.notices);
             return;
@@ -378,7 +386,7 @@ impl ScriptHost {
         let name = question.script.clone();
         let Some(script) = self.scripts.get_mut(&name) else { return };
         let Some(runner) = &script.running else { return };
-        let problem = if !runner.rules.contains(&Rule::Ask) {
+        let problem = if !holds(&runner.rules, &Rule::Ask) {
             "it may not ask questions without // @ask at the top"
         } else if !question.origin.asked.as_ref().is_some_and(|asked| asked.until > now) {
             // Otherwise a chat line could put a window in front of the user.
@@ -511,7 +519,9 @@ impl ScriptHost {
                 return;
             }
         };
-        let rules = self.grants.get(name).and_then(|grant| {
+        let all = self.grants.contains_key(ALL).then(|| vec![Rule::Everything]);
+        let rules = all.or_else(|| {
+            let grant = self.grants.get(name)?;
             request
                 .iter()
                 .map(|asked| grant.iter().find(|(shown, _)| shown == asked).map(|(_, rule)| rule.clone()))
@@ -586,109 +596,6 @@ impl ScriptHost {
             Access::Send | Access::Moderate | Access::Join => (&mut script.sends, "sending"),
         };
         bucket.spend(name, what, now, &mut self.notices)
-    }
-
-    /// `/script allow`. The first call shows the request and the second, if nothing changed in
-    /// between, allows it. `resolve` turns a network's name into its id.
-    pub fn allow(&mut self, name: &str, resolve: impl Fn(&str) -> Option<String>, now: Instant) -> Vec<String> {
-        let Some(script) = self.scripts.get_mut(name) else {
-            return vec![format!("There is no script called {name}")];
-        };
-        let request = match &script.request {
-            Ok(request) => request.clone(),
-            Err(problem) => return vec![format!("{name} cannot be allowed: {problem}")],
-        };
-        let mut grant = Grant::new();
-        for asked in &request {
-            let mut rule = asked.clone();
-            if let Rule::On { network, .. } = &mut rule {
-                match resolve(network) {
-                    Some(id) => *network = id,
-                    None => return vec![format!("{name} names a network you do not have, or two share the name: {network}")],
-                }
-            }
-            grant.push((asked.clone(), rule));
-        }
-        if script.shown.as_ref() != Some(&request) {
-            let mut lines = vec![format!("{name} asks to:")];
-            if request.is_empty() {
-                lines.push("  run, with no access to any conversation".to_owned());
-            }
-            lines.extend(request.iter().map(|rule| format!("  {rule}")));
-            lines.push(format!("Type /script allow {name} again to agree"));
-            script.shown = Some(request);
-            return lines;
-        }
-        script.shown = None;
-        self.grants.insert(name.to_owned(), grant);
-        self.save_grants();
-        self.start(name, now);
-        vec![format!("{name} is allowed")]
-    }
-
-    /// `/script stop`: stops the script, and forgets the approval and its variables. It works for
-    /// a script whose file is gone too.
-    pub fn revoke(&mut self, name: &str) -> String {
-        let allowed = self.grants.remove(name).is_some();
-        if let Some(script) = self.scripts.get_mut(name) {
-            script.stop("waiting for you to allow it".to_owned());
-            script.vars.values.clear();
-            script.vars.save_at = None;
-        } else if !allowed {
-            return format!("There is no script called {name}");
-        }
-        self.question.take_if(|question| question.script == name);
-        self.save_grants();
-        let kept = self.vars_file(name).filter(|file| file.exists());
-        if let Some(error) = kept.and_then(|file| std::fs::remove_file(file).err()) {
-            return format!("{name} is stopped, but its saved variables could not be deleted: {error}");
-        }
-        format!("{name} is stopped and no longer allowed")
-    }
-
-    pub fn reload(&mut self, name: &str, now: Instant) -> String {
-        if !self.scripts.contains_key(name) {
-            return format!("There is no script called {name}");
-        }
-        self.start(name, now);
-        format!("Reloading {name}")
-    }
-
-    /// The lines `/script` shows.
-    pub fn list(&self) -> Vec<String> {
-        if self.scripts.is_empty() {
-            return vec![format!("No scripts. Put a .js file in {}", self.dir.display())];
-        }
-        let mut lines = Vec::new();
-        for (name, script) in &self.scripts {
-            let state = match (&script.running, &script.incoming) {
-                (Some(_), _) => "running",
-                (None, Some(_)) => "starting",
-                (None, None) => &script.stopped,
-            };
-            lines.push(format!("{name}: {state}"));
-            if let Ok(request) = &script.request {
-                lines.extend(request.iter().map(|rule| format!("  {rule}")));
-            }
-            for function in script.running.iter().flat_map(|runner| &runner.functions) {
-                if let Some(command) = function.strip_prefix("cmd_") {
-                    lines.push(format!("  adds /{command}"));
-                } else if let Some((place, label)) = menu_label(function) {
-                    let place = if place == MenuPlace::Nick { "a nick" } else { "a channel" };
-                    lines.push(format!("  adds \"{label}\" to the menu of {place}"));
-                }
-            }
-        }
-        lines
-    }
-
-    fn save_grants(&self) {
-        let lists = self
-            .grants
-            .iter()
-            .filter_map(|(name, grant)| Some((name.clone(), vec![serde_json::to_string(grant).ok()?])))
-            .collect();
-        self.backing.save(&lists);
     }
 }
 
@@ -770,17 +677,18 @@ impl Script {
                 for function in functions.into_iter().take(MAX_FUNCTIONS) {
                     if let Some(command) = function.strip_prefix("cmd_").filter(|command| built_in(command)) {
                         notices.push(format!("{name}: /{command} is already a command, so it is skipped"));
-                    } else if menu_label(&function).is_some() && !runner.rules.contains(&Rule::Menu) {
+                    } else if menu_label(&function).is_some() && !holds(&runner.rules, &Rule::Menu) {
                         notices.push(format!("{name}: {function} needs // @menu at the top, so it is skipped"));
                     } else {
                         runner.functions.insert(function);
                     }
                 }
                 runner.due = None;
+                let warning = if runner.rules.contains(&Rule::Everything) { ", allowed everything" } else { "" };
                 self.running = Some(runner);
                 self.forget_work();
                 self.last_error.clear();
-                notices.push(format!("{name} is running"));
+                notices.push(format!("{name} is running{warning}"));
                 return;
             }
             Answer::Message(FromScript::Refused { error }) => error,

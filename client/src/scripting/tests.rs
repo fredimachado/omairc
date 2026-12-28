@@ -17,6 +17,8 @@ use super::link::{Launcher, Link, WebReply};
 use super::permission::{allows, parse_header, Access, Place, PlaceKind, Rule, Scope};
 use super::protocol::{Action, AskKind, Deed, Fields, FromScript, SendKind, ToScript};
 
+mod kept;
+
 /// Runs scripts with the real interpreter loop on a thread.
 pub(crate) struct EngineThread;
 
@@ -340,7 +342,7 @@ fn the_header_reads_only_its_own_forms() {
             Rule::Web("wttr.in".into()),
         ]
     );
-    for bad in ["@todo", "@read", "@read #a", "@join here", "@write n/#a", "@moderate n/@direct", "@join n/@direct", "@menu all", "@ask me",
+    for bad in ["@todo", "@read", "@read #a", "@join here", "@write n/#a", "@moderate n/@direct", "@join n/@direct", "@menu all", "@ask me", "@everything", "@Everything", "@dangerously-allow-all",
         "@web", "@web localhost", "@web 1.2.3.4", "@web [::1]", "@web https://a.b", "@web a.b/c", "@web a.b:8443", "@web me@a.b", "@web A.b", "@web *.a.b", "@web a.b\u{200b}",
         "@send n/", "@send n/#a,#b", "@send n/@everyone", "@send n/#a\u{202e}b", "@read n\u{200b}/#a"] {
         assert!(parse_header(&format!("// {bad}")).is_err(), "{bad:?} must be refused");
@@ -701,53 +703,6 @@ fn menu_entries_need_permission_and_take_their_label_from_the_name() {
 
     let bench = Bench::started(EngineThread, functions);
     assert!(bench.host.menu(MenuPlace::Nick).is_empty() && bench.host.menu(MenuPlace::Channel).is_empty());
-}
-
-#[test]
-fn variables_last_until_the_script_is_stopped() {
-    let (dir, saved) = (TempDir::new("scripts"), TempDir::new("script-vars"));
-    let backing = MemoryBacking::default();
-    let file = saved.path().join("s.json");
-    let open = || Bench {
-        dir: TempDir::new("unused"),
-        host: ScriptHost::new(dir.path().to_owned(), Some(saved.path().to_owned()), Box::new(EngineThread), Box::new(backing.clone())),
-        now: Instant::now(),
-        notices: Vec::new(),
-    };
-    write(dir.path(), "function cmd_go(e) { set_var(\"n\", get_var(\"n\", 0) + 1); echo(\"n \" + get_var(\"n\")); }");
-    let mut bench = open();
-    bench.poll();
-    bench.allow();
-    bench.until("s is running");
-    bench.go();
-    assert_eq!(echoes(&bench.requests()), ["n 1"]);
-    assert!(!file.exists(), "a change waits a moment");
-    bench.now += Duration::from_secs(5);
-    bench.poll();
-    assert!(file.exists());
-    bench.go();
-    bench.requests();
-    bench.host.save_vars();
-
-    let mut bench = open();
-    bench.until("s is running");
-    bench.go();
-    assert_eq!(echoes(&bench.requests()), ["n 3"], "they outlast the window");
-    bench.host.revoke("s");
-    assert!(!file.exists(), "stop forgets them");
-    bench.host.save_vars();
-    assert!(!file.exists());
-
-    // A file that breaks the limits, or is not variables at all, counts as none.
-    for bad in ["{\"n\": {}}", "not json", &format!("{{\"n\": \"{}\"}}", "x".repeat(2000))] {
-        std::fs::write(&file, bad).unwrap();
-        let mut bench = open();
-        bench.poll();
-        bench.allow();
-        bench.until("s is running");
-        bench.go();
-        assert_eq!(echoes(&bench.requests()), ["n 1"], "{bad:.20}");
-    }
 }
 
 #[test]
