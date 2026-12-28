@@ -270,6 +270,7 @@ mod windows {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::Path;
     use std::ptr;
+    use std::sync::{Mutex, PoisonError};
 
     use windows_sys::Win32::Foundation::{
         SetHandleInformation, ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT,
@@ -343,6 +344,9 @@ mod windows {
         let name = container_name(script);
         let shown = wide("Omairc script");
         let mut sid = Sid(ptr::null_mut());
+        // Windows fails at random when two threads create the same container.
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the strings end in a null and outlive the call. No capability is asked for.
         let result = unsafe {
             CreateAppContainerProfile(name.as_ptr(), shown.as_ptr(), shown.as_ptr(), ptr::null(), 0, &mut sid.0)

@@ -68,6 +68,26 @@ fn the_script_process_refuses_to_run_uncontained() {
     assert_eq!((output.status.code(), output.stdout.len()), (Some(1), 0));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_container_can_be_created_from_many_threads() {
+    use windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile;
+
+    let name: Vec<u16> = "omairc.script.test-race\0".encode_utf16().collect();
+    for _ in 0..10 {
+        // It must be new each time, because one that exists never fails.
+        // SAFETY: the name ends in a null.
+        unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| prepare("test-race").unwrap());
+            }
+        });
+    }
+    // SAFETY: the name ends in a null.
+    unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+}
+
 /// Not a test of its own: `run_probe` starts it in a process of its own, with its orders on stdin.
 #[test]
 #[ignore = "the body of the_system_limits_hold"]
