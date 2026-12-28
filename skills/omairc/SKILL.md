@@ -121,6 +121,11 @@ The running window listens on a local endpoint named for the install identity
 pipe on Windows. Network passwords use the platform secret store (Keychain on
 macOS, libsecret on Linux, Credential Manager on Windows).
 
+## Scripts
+
+`omairc script guide` and `omairc script test` need no window. To write a user
+script, use the `omairc-scripts` skill.
+
 ## Do not
 
 - Type slash commands (`/msg`, `/join`, …) through `send`. Use `send`

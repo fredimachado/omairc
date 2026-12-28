@@ -1,7 +1,8 @@
 //! The product CLI: `omairc <command>` talks to the running window and prints one JSON line.
 //! Desktop-only (no Go twin). The verbs are `connections` (alias `list`), `status`, `send`
 //! `read`, `names`, `conversations`, and `raise`, and `skills/omairc` documents them. Help and parse
-//! errors are text; control answers are the JSON in `ipc`.
+//! errors are text; control answers are the JSON in `ipc`. `script` is the one command that needs
+//! no window: `scriptcli` runs it here.
 //! The binary dispatches here before clap sees the arguments, as Qt's `main` does. `--version` stays
 //! with clap, which prints the version it already reads from `version.pri`.
 
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 
 use super::endpoint::{self, Endpoint};
+use super::scriptcli;
 use super::ipc::{self, Command, ReadWindow, Request, MAX_LINE_BYTES};
 
 /// How long a connect may take before the window counts as not running (`waitForConnected`).
@@ -29,6 +31,7 @@ pub enum Verb {
     Names,
     Conversations,
     Raise,
+    Script,
 }
 
 /// What a parsed command line asks for.
@@ -37,6 +40,8 @@ pub enum Outcome {
     /// `None` is the overview; `Some` is one command's page.
     Help(Option<Verb>),
     Request(Request),
+    ScriptGuide,
+    ScriptTest { file: String, steps: Option<String> },
     Error(String),
 }
 
@@ -197,6 +202,30 @@ const SPECS: &[Spec] = &[
             \n\
             Activate the existing Omairc window.\n",
     },
+    Spec {
+        verb: Verb::Script,
+        primary: "script",
+        alias: None,
+        usage: "omairc script guide|test",
+        summary: "Learn to write a script, and test one offline",
+        detail: "Usage: omairc script guide\n\
+            \x20      omairc script test FILE [STEPS]\n\
+            \n\
+            guide prints everything a script can do, and how to test one.\n\
+            \n\
+            test runs one script against a pretend network and prints what it did as JSON.\n\
+            It never uses a real connection, a web site, your settings, or a running window,\n\
+            so it is safe while Omairc is open and connected.\n\
+            \n\
+            \x20 FILE    The script, a .js file. It need not be in the scripts folder.\n\
+            \x20 STEPS   A JSON file with what happens and what to expect, or - for stdin.\n\
+            \x20         Without it, test only loads the script.\n\
+            \n\
+            Exit code 0 means every step went as expected.\n\
+            \n\
+            Example:\n\
+            \x20 echo '{\"steps\":[{\"type\":\"/dice\"}]}' | omairc script test dice.js -\n",
+    },
 ];
 
 const OVERVIEW_HEAD: &str = "A simple IRC client for Omarchy.\n\
@@ -264,6 +293,20 @@ pub fn parse_args(args: &[String]) -> Outcome {
         Verb::Send => parse_send(args),
         Verb::Read => parse_read(args),
         Verb::Names => parse_names(args),
+        Verb::Script => parse_script(args),
+    }
+}
+
+fn parse_script(args: &[String]) -> Outcome {
+    let words: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+    match words[..] {
+        [] | ["--help"] | [_, "--help"] => Outcome::Help(Some(Verb::Script)),
+        ["guide"] => Outcome::ScriptGuide,
+        ["test", file] => Outcome::ScriptTest { file: file.to_owned(), steps: None },
+        ["test", file, steps] => Outcome::ScriptTest { file: file.to_owned(), steps: Some(steps.to_owned()) },
+        ["test"] => Outcome::Error("script test requires a script file".to_owned()),
+        ["guide" | "test", .., extra] => unexpected(extra),
+        [other, ..] => Outcome::Error(format!("Unknown script command: {other}")),
     }
 }
 
@@ -486,6 +529,9 @@ pub fn format_help(topic: Option<Verb>) -> String {
 fn overview() -> String {
     let mut text = OVERVIEW_HEAD.to_owned();
     for spec in SPECS.iter().filter(|spec| spec.verb != Verb::Help) {
+        if spec.verb == Verb::Script {
+            text.push_str("\nScript commands (need no running client and no connection):\n");
+        }
         text.push_str("  ");
         if spec.usage.len() <= OVERVIEW_USAGE_WIDTH {
             text.push_str(&format!("{:<width$}", spec.usage, width = OVERVIEW_USAGE_WIDTH));
@@ -513,6 +559,11 @@ pub fn execute(args: &[String], endpoint: &Endpoint, out: &mut dyn Write, err: &
             let _ = out.write_all(format_help(topic).as_bytes());
             0
         }
+        Outcome::ScriptGuide => {
+            let _ = out.write_all(scriptcli::guide().as_bytes());
+            0
+        }
+        Outcome::ScriptTest { file, steps } => scriptcli::test(&file, steps.as_deref(), out, err),
         Outcome::Error(message) => fail(out, err, &message),
         Outcome::Request(request) => send_request(&request, endpoint, out, err),
     }
@@ -663,6 +714,9 @@ mod tests {
              \x20 omairc conversations [--network ID]\n\
              \x20                                  List channels and DMs as JSON\n\
              \x20 omairc raise                     Activate the existing window\n\
+             \n\
+             Script commands (need no running client and no connection):\n\
+             \x20 omairc script guide|test         Learn to write a script, and test one offline\n\
              \n\
              Run 'omairc <command> --help' for command detail.\n"
         );

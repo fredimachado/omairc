@@ -39,7 +39,7 @@ impl Controller {
     pub(super) fn run_scripts(&mut self) {
         // Taken out for the loop, so an action can use the whole controller.
         let Some(mut host) = self.scripts.take() else { return };
-        let now = Instant::now();
+        let now = host.now();
         for request in host.poll(now) {
             self.run_script_request(&mut host, request, now);
         }
@@ -267,6 +267,7 @@ impl Controller {
     fn script_fields(&self, network_id: &str, target: &str, nick: &str, me: bool, extra: &[(&str, &str)]) -> Fields {
         let mut fields = Fields::new();
         fields.insert("me".to_owned(), me.into());
+        fields.insert("network_name".to_owned(), self.network_name(network_id).into());
         fields.insert("my_nick".to_owned(), self.current_nick(network_id).into());
         fields.insert("time".to_owned(), self.clock.now().timestamp().into());
         let features = self.features(network_id);
@@ -305,7 +306,8 @@ impl Controller {
         let target = here.as_ref().map(|place| place.target.clone()).unwrap_or_default();
         let nick = self.current_nick(&network_id);
         let event = self.script_fields(&network_id, &target, &nick, true, &[("args", args.trim())]);
-        let ran = self.scripts.as_mut()?.command(word, Origin::user(here, event, Instant::now()));
+        let origin = Origin::user(here, event, self.script_now());
+        let ran = self.scripts.as_mut()?.command(word, origin);
         ran.then_some(CommandOutcome::Sent)
     }
 
@@ -326,8 +328,9 @@ impl Controller {
         let me = self.features(network_id).case_mapping().equals(nick, &own);
         let event = self.script_fields(network_id, target, nick, me, &[]);
         let place = self.script_place(network_id, target);
+        let origin = Origin::user(Some(place), event, self.script_now());
         if let Some(host) = &mut self.scripts {
-            host.run_menu(entry, Origin::user(Some(place), event, Instant::now()));
+            host.run_menu(entry, origin);
         }
     }
 
@@ -336,13 +339,15 @@ impl Controller {
     }
 
     pub fn take_script_question(&mut self) -> Option<Question> {
-        self.scripts.as_mut()?.take_question(Instant::now())
+        let now = self.script_now();
+        self.scripts.as_mut()?.take_question(now)
     }
 
     /// `None` means the user closed the question.
     pub fn answer_script_question(&mut self, question: Question, answer: Option<String>) {
+        let now = self.script_now();
         if let Some(host) = &mut self.scripts {
-            host.answer(question, answer, Instant::now());
+            host.answer(question, answer, now);
         }
     }
 
@@ -351,9 +356,13 @@ impl Controller {
         text.trim().strip_prefix('/').is_some_and(|word| self.scripts.as_ref().is_some_and(|host| host.has_command(word)))
     }
 
-    fn script_command(&mut self, args: &str) -> Vec<String> {
+    pub(super) fn script_now(&self) -> Instant {
+        self.scripts.as_ref().map_or_else(Instant::now, ScriptHost::now)
+    }
+
+    pub(super) fn script_command(&mut self, args: &str) -> Vec<String> {
         let Some(mut host) = self.scripts.take() else { return Vec::new() };
-        let now = Instant::now();
+        let now = host.now();
         let lines = match args.split_once(' ').map(|(verb, name)| (verb, name.trim())) {
             Some(("allow", name)) => host.allow(name, |network| self.script_network(network), now),
             None if args == "dangerously-allow-all" => host.allow_all(now),

@@ -141,6 +141,16 @@ impl DemoServer {
         let network_id = session.network_id();
         let network =
             world_for(&network_id).ok_or_else(|| DemoError::UnknownNetwork(network_id.clone()))?;
+        self.attach_world(network, session, transport)
+    }
+
+    fn attach_world(
+        &self,
+        network: &'static SeedNetwork,
+        session: &Session,
+        transport: &Rc<LoopbackTransport>,
+    ) -> Result<(), DemoError> {
+        let network_id = session.network_id();
         session.start();
         transport.complete_connect();
         if !matches!(
@@ -183,10 +193,21 @@ impl DemoServer {
         session: &Session,
         transport: &Rc<LoopbackTransport>,
     ) -> Result<(), DemoError> {
-        self.attach(session, transport)?;
         let network_id = session.network_id();
         let network =
             world_for(&network_id).ok_or_else(|| DemoError::UnknownNetwork(network_id.clone()))?;
+        self.start_world(network, session, transport)
+    }
+
+    /// `restart` for a network that need not be one of the two seeded ones.
+    pub fn start_world(
+        &self,
+        network: &'static SeedNetwork,
+        session: &Session,
+        transport: &Rc<LoopbackTransport>,
+    ) -> Result<(), DemoError> {
+        self.attach_world(network, session, transport)?;
+        let network_id = session.network_id();
         let peer = self
             .peers
             .borrow()

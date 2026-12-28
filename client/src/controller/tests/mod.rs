@@ -40,6 +40,7 @@ mod readmarker_viewport;
 mod replies;
 mod examplescripts;
 mod scripts;
+mod scripttrial;
 mod scrollplace;
 mod search;
 mod selection;

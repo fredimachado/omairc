@@ -31,7 +31,8 @@
 - Keep system light/dark mode and portal text-scale detection in
   `client/src/desktop/`.
 - Use the bundled `iA Writer Mono S` font for all custom interface text.
-- The public CLI skill lives in `skills/omairc/`. Install it with
+- The public CLI skill lives in `skills/omairc/`, and `skills/omairc-scripts/`
+  teaches agents to write and test user scripts. Install both with
   `npx skills add fredimachado/omairc/skills -g`. Desktop proof uses
   `.cursor/skills/verify-omairc-desktop` (`control-omairc-desktop`: isolated Xvfb +
   xdotool, clears `WAYLAND_DISPLAY`, requires lavapipe; pointer verbs use
@@ -53,6 +54,11 @@ Do not add debug queries or a debug command so an agent can read the map from a
 running window. The product CLI is the existing `omairc` commands that control
 a user's running window: `connections`, `status`, `send`, `read`, `names`, and
 `raise`. It is not a test harness. Do not add a command that dumps the map.
+`omairc script` is the exception: `guide` prints `docs/scripting.md` up to how
+scripts are contained, and `test` runs one user script against a loopback
+network in its own process. It tests the user's scripts, never Omairc, and must
+not reach a running window, a socket or the user's settings. Keep the guide
+complete: a new script call or event needs its line there, and a test checks it.
 `bin/test` stays the offscreen gate.
 
 Agents looking for the legacy `verify-omairc` desktop driver should use

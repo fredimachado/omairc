@@ -18,6 +18,7 @@ pub mod ipchandler;
 pub mod locale;
 pub mod notifier;
 pub mod reachability;
+pub mod scriptcli;
 pub mod scriptprocess;
 pub mod scriptweb;
 pub mod singleinstance;

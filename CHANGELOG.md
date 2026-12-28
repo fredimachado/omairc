@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/script dangerously-allow-all` gives every script in the folder every
   permission, now and later, and never asks again. The sandbox stays. Add `off`
   to go back to asking.
+- `omairc script guide` prints everything a script can do, and
+  `omairc script test` runs a script against a pretend network with the real
+  sandbox and permission checks. Neither needs a window or a connection. The
+  new `omairc-scripts` skill teaches both to AI agents.
 - `Shift+F10` or the menu key opens the right-click menu that scripts add to.
 
 ## [1.13.0] - 2026-12-27

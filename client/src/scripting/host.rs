@@ -23,6 +23,7 @@ use super::protocol::{
 };
 
 mod approval;
+mod trial;
 
 /// How often the folder is read again.
 const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -282,6 +283,10 @@ pub struct ScriptHost {
     question: Option<Question>,
     /// Whether `allow_all` has shown its warning.
     all_shown: bool,
+    /// The one script of a trial. The rest of the folder is not read.
+    only: Option<String>,
+    /// How far a trial has skipped ahead. Zero in the window.
+    ahead: Duration,
 }
 
 impl ScriptHost {
@@ -312,7 +317,13 @@ impl ScriptHost {
             notices: Vec::new(),
             question: None,
             all_shown: false,
+            only: None,
+            ahead: Duration::ZERO,
         }
+    }
+
+    pub fn now(&self) -> Instant {
+        Instant::now() + self.ahead
     }
 
     fn vars_file(&self, name: &str) -> Option<PathBuf> {
@@ -458,6 +469,9 @@ impl ScriptHost {
             let Some(name) = path.file_stem().and_then(|stem| stem.to_str()).filter(|name| usable_name(name)) else {
                 continue;
             };
+            if self.only.as_ref().is_some_and(|only| only != name) {
+                continue;
+            }
             let Ok(meta) = std::fs::metadata(&path) else { continue };
             if !meta.is_file() {
                 continue;

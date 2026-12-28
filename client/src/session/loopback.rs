@@ -137,13 +137,11 @@ impl LoopbackTransport {
     }
 
     /// Every frame passed to `write`, in order.
-    #[cfg(test)]
     pub fn written_frames(&self) -> Vec<Vec<u8>> {
         self.state.borrow().written.clone()
     }
 
     /// Forgets the recorded frames.
-    #[cfg(test)]
     pub fn clear_written_frames(&self) {
         self.state.borrow_mut().written.clear();
     }

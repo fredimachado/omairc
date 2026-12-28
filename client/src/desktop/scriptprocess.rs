@@ -58,6 +58,8 @@ pub fn run_host() -> i32 {
 
 pub struct ProcessLauncher {
     exe: PathBuf,
+    /// The sandbox every script gets, instead of one of its own.
+    shared: Option<&'static str>,
     /// Whether `prepare` worked for a script, once it has finished.
     prepared: RefCell<BTreeMap<String, Prepared>>,
 }
@@ -66,10 +68,17 @@ type Prepared = Arc<OnceLock<Result<(), String>>>;
 
 impl ProcessLauncher {
     pub fn new(exe: PathBuf) -> Self {
-        Self { exe, prepared: RefCell::default() }
+        Self { exe, shared: None, prepared: RefCell::default() }
+    }
+
+    /// For `omairc script test`, so that Windows does not keep a sandbox for each script tested.
+    /// No script can have this name.
+    pub fn for_trial(exe: PathBuf) -> Self {
+        Self { shared: Some("cli.test"), ..Self::new(exe) }
     }
 
     fn preparation(&self, script: &str) -> Prepared {
+        let script = self.shared.unwrap_or(script);
         let start = || {
             let done = Prepared::default();
             let (theirs, script) = (Arc::clone(&done), script.to_owned());
@@ -91,6 +100,7 @@ impl Launcher for ProcessLauncher {
     }
 
     fn launch(&self, script: &str) -> io::Result<Link> {
+        let script = self.shared.unwrap_or(script);
         let started = match self.preparation(script).get() {
             Some(Err(error)) => Err(io::Error::other(error.clone())),
             _ => start(script, &self.exe, &[HOST_FLAG]),
@@ -264,13 +274,13 @@ fn set_limit(result: libc::c_int) -> io::Result<()> {
 #[cfg(windows)]
 mod windows {
     use std::ffi::OsStr;
+    use std::fs::File;
     use std::io::{self, PipeReader, PipeWriter};
     use std::mem::{size_of, size_of_val};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::Path;
     use std::ptr;
-    use std::sync::{Mutex, PoisonError};
 
     use windows_sys::Win32::Foundation::{
         SetHandleInformation, ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT,
@@ -343,10 +353,12 @@ mod windows {
     pub fn create_container(script: &str) -> io::Result<()> {
         let name = container_name(script);
         let shown = wide("Omairc script");
+        // Windows fails at random when a container is created twice at once, or used half made. This
+        // lock holds for the threads of the window and for each `omairc script test`. Dropping the
+        // file ends it. Without it the call still works nearly always, so its errors do not matter.
+        let _turn = File::create(std::env::temp_dir().join("omairc-script-container.lock"))
+            .and_then(|file| file.lock().map(|()| file));
         let mut sid = Sid(ptr::null_mut());
-        // Windows fails at random when two threads create the same container.
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the strings end in a null and outlive the call. No capability is asked for.
         let result = unsafe {
             CreateAppContainerProfile(name.as_ptr(), shown.as_ptr(), shown.as_ptr(), ptr::null(), 0, &mut sid.0)
