@@ -161,13 +161,19 @@ impl Controller {
     }
 
     /// The one channel or person `target` names, or `None`. IRC takes a list of targets with
-    /// commas, which would carry a service past a permission for channels.
+    /// commas, which would carry a service past a permission for channels. It also takes a rank
+    /// before a channel, as in `+#channel`, which would carry a channel past one for people.
     fn script_target(&self, network: &str, target: &str) -> Option<Place> {
         let network_id = self.script_network(network)?;
         let place = self.script_place(&network_id, target);
+        let channel_types = self.features(&network_id).channel_types();
         let single = match place.kind {
             PlaceKind::Channel => !target.contains(|c: char| c == ',' || c.is_whitespace() || c.is_control()),
-            _ => nick_is_routable(target) && !is_service_identity(target, "", self.features(&network_id).channel_types()),
+            _ => {
+                nick_is_routable(target)
+                    && !target.contains(|c| channel_types.contains(c))
+                    && !is_service_identity(target, "", channel_types)
+            }
         };
         single.then_some(place)
     }

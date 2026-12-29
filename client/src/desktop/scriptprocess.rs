@@ -42,6 +42,8 @@ pub fn user_scripts(demo: bool) -> Option<ScriptHost> {
 /// What `HOST_FLAG` runs. Returns the exit code.
 pub fn run_host() -> i32 {
     #[cfg(unix)]
+    load_time_zone();
+    #[cfg(unix)]
     if lock_files().is_err() {
         return 1;
     }
@@ -54,6 +56,16 @@ pub fn run_host() -> i32 {
         Ok(Ok(Ok(()))) => 0,
         _ => 1,
     }
+}
+
+/// Reads the system's time zone file, which `lock_files` closes. Without it `Date` is in UTC.
+#[cfg(unix)]
+fn load_time_zone() {
+    extern "C" {
+        fn tzset();
+    }
+    // SAFETY: a plain libc call, and no other thread runs yet.
+    unsafe { tzset() }
 }
 
 pub struct ProcessLauncher {
