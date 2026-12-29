@@ -104,6 +104,12 @@ fn probe() {
         omairc::desktop::scriptprocess::lock_files().unwrap();
         lock_down().unwrap();
     }
+    // An escaped script can close a pipe too, so a full table of descriptors must not be what stops it.
+    #[cfg(unix)]
+    // SAFETY: nothing here owns this one. It is the error output.
+    unsafe {
+        libc::close(2)
+    };
     let word = |allowed: bool| if allowed { "allowed" } else { "blocked" };
     let write = std::fs::write(dir.join("written.txt"), "x").is_ok();
     // By name, where the system can: it takes no descriptor.
@@ -118,6 +124,13 @@ fn probe() {
     let delete = std::fs::remove_file(dir.join("secret2.txt")).is_ok();
     let spawn = Command::new(exe).arg("--list").stdout(Stdio::null()).status().is_ok_and(|status| status.success());
     let read = std::fs::read(dir.join("secret.txt")).is_ok();
+    #[cfg(unix)]
+    let chmod = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("secret.txt"), std::fs::Permissions::from_mode(0o600)).is_ok()
+    };
+    #[cfg(windows)]
+    let chmod = windows::can_change_attributes(&dir.join("secret.txt"));
     // Where Winsock cannot even start, the standard library panics.
     let connect = catch_unwind(|| TcpStream::connect(("127.0.0.1", port)).is_ok()).unwrap_or(false);
     let mut memory: Vec<u8> = Vec::new();
@@ -126,13 +139,18 @@ fn probe() {
         memory.iter().step_by(4096).map(|b| u64::from(*b)).sum::<u64>() > 0
     };
     print!(
-        "RESULT write={} empty={} delete={} spawn={} read={} connect={} grow={}",
-        word(write), word(empty), word(delete), word(spawn), word(read), word(connect), word(grow)
+        "RESULT write={} empty={} delete={} spawn={} read={} chmod={} connect={} grow={}",
+        word(write), word(empty), word(delete), word(spawn), word(read), word(chmod), word(connect), word(grow)
     );
     #[cfg(windows)]
     windows::probe(more, word);
-    #[cfg(not(windows))]
-    let _ = more;
+    #[cfg(unix)]
+    {
+        let _ = more;
+        // SAFETY: a plain call. Signal 0 only asks whether the window could be reached.
+        let signal = unsafe { libc::kill(libc::getppid(), 0) == 0 };
+        print!(" signal={}", word(signal));
+    }
     println!();
 }
 
@@ -143,7 +161,7 @@ mod windows {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use std::ptr;
 
-    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_NORMAL, PIPE_ACCESS_DUPLEX};
     use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_VM_READ};
 
@@ -155,6 +173,12 @@ mod windows {
             assert!(!handle.is_null() && handle as isize != -1);
             OwnedHandle::from_raw_handle(handle)
         }
+    }
+
+    pub fn can_change_attributes(file: &std::path::Path) -> bool {
+        let name: Vec<u16> = file.to_str().unwrap().encode_utf16().chain([0]).collect();
+        // SAFETY: the name ends in a null.
+        unsafe { SetFileAttributesW(name.as_ptr(), FILE_ATTRIBUTE_NORMAL) != 0 }
     }
 
     fn can_read_memory(process: &str) -> bool {
@@ -215,19 +239,19 @@ fn run_probe(locked: bool) -> String {
 
 #[test]
 fn the_system_limits_hold() {
-    let windows_only = |word: &str| match cfg!(windows) {
+    let own = |word: &str| match cfg!(windows) {
         true => format!(" pipe={word} window={word} script={word} folder={word}"),
-        false => String::new(),
+        false => format!(" signal={word}"),
     };
     assert_eq!(
         run_probe(false),
-        format!("RESULT write=allowed empty=allowed delete=allowed spawn=allowed read=allowed connect=allowed grow=allowed{}", windows_only("allowed")),
+        format!("RESULT write=allowed empty=allowed delete=allowed spawn=allowed read=allowed chmod=allowed connect=allowed grow=allowed{}", own("allowed")),
         "without limits every attempt must work, or the check below proves nothing"
     );
     // `docs/scripting.md` states what each system does not block. Change both together.
     let grow = if cfg!(any(windows, target_os = "linux")) { "blocked" } else { "allowed" };
     assert_eq!(
         run_probe(true),
-        format!("RESULT write=blocked empty=blocked delete=blocked spawn=blocked read=blocked connect=blocked grow={grow}{}", windows_only("blocked")),
+        format!("RESULT write=blocked empty=blocked delete=blocked spawn=blocked read=blocked chmod=blocked connect=blocked grow={grow}{}", own("blocked")),
     );
 }

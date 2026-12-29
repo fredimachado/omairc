@@ -221,8 +221,62 @@ pub fn lock_files() -> io::Result<()> {
     }
 }
 
-/// Gives up what this process does not need, for good. With no descriptor left to open, it can
-/// open no file and no socket. The three it has are its pipes.
+/// The system calls a script's process makes while it runs: its pipes, memory, locks, time, random
+/// numbers, signals and its end. A call that is missing here fails, so a new one that the
+/// interpreter needs shows in `the_shipped_binary_runs_a_script`.
+#[cfg(target_os = "linux")]
+const NEEDED: [libc::c_long; 24] = [
+    libc::SYS_read, libc::SYS_write, libc::SYS_readv, libc::SYS_writev, libc::SYS_close,
+    libc::SYS_brk, libc::SYS_mmap, libc::SYS_munmap, libc::SYS_mremap, libc::SYS_mprotect, libc::SYS_madvise,
+    libc::SYS_futex, libc::SYS_sched_yield, libc::SYS_clock_gettime, libc::SYS_gettimeofday, libc::SYS_clock_nanosleep,
+    libc::SYS_getrandom,
+    libc::SYS_rt_sigaction, libc::SYS_rt_sigprocmask, libc::SYS_rt_sigreturn, libc::SYS_sigaltstack, libc::SYS_restart_syscall,
+    libc::SYS_exit, libc::SYS_exit_group,
+];
+
+/// Refuses every system call but `NEEDED`, on every thread. A limit on descriptors does not stop
+/// a socket, because the process can close one of its pipes and use that number.
+/// It relies on `lock_files`, and fails without it.
+#[cfg(target_os = "linux")]
+fn lock_calls() -> io::Result<()> {
+    use std::mem::offset_of;
+
+    /// `AUDIT_ARCH_X86_64` and `AUDIT_ARCH_AARCH64`. The numbers of the calls differ on each.
+    const ARCH: u32 = if cfg!(target_arch = "x86_64") {
+        0xC000_003E
+    } else if cfg!(target_arch = "aarch64") {
+        0xC000_00B7
+    } else {
+        0
+    };
+    if ARCH == 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let op = |code: u32, jt: usize, k: u32| libc::sock_filter { code: code as u16, jt: jt as u8, jf: 0, k };
+    let load = |offset: usize| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, offset as u32);
+    // Skips `jump` instructions when the loaded number is `k`.
+    let equal = |k: u32, jump: usize| op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, jump, k);
+    let end = |result: u32| op(libc::BPF_RET | libc::BPF_K, 0, result);
+    let refuse = end(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32);
+
+    let mut filter = vec![load(offset_of!(libc::seccomp_data, arch)), equal(ARCH, 1), refuse, load(offset_of!(libc::seccomp_data, nr))];
+    filter.extend(NEEDED.iter().enumerate().map(|(index, call)| equal(*call as u32, NEEDED.len() - index)));
+    filter.extend([refuse, end(libc::SECCOMP_RET_ALLOW)]);
+    let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+    // SAFETY: a plain system call. The program and its instructions outlive it.
+    let result = unsafe {
+        libc::syscall(libc::SYS_seccomp, libc::SECCOMP_SET_MODE_FILTER, libc::SECCOMP_FILTER_FLAG_TSYNC, &program as *const libc::sock_fprog)
+    };
+    match result {
+        0 => Ok(()),
+        // The number of a thread that could not take the filter.
+        1.. => Err(io::Error::other("a thread refused the filter")),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// Gives up what this process does not need, for good. The three descriptors it keeps are its
+/// pipes. On macOS `lock_files` has closed the network already.
 /// `shortcut: macOS does not cap memory, until a limit it honors is found`
 #[cfg(unix)]
 pub fn lock_down() -> io::Result<()> {
@@ -237,8 +291,12 @@ pub fn lock_down() -> io::Result<()> {
         limit(libc::RLIMIT_CORE, 0)?;
         limit(libc::RLIMIT_FSIZE, 0)?;
         limit(libc::RLIMIT_NPROC, 0)?;
-        limit(libc::RLIMIT_NOFILE, 3)
+        limit(libc::RLIMIT_NOFILE, 3)?;
     }
+    // Last, because it refuses the calls above.
+    #[cfg(target_os = "linux")]
+    lock_calls()?;
+    Ok(())
 }
 
 /// Sets both the soft and the hard limit, so this process cannot raise it again.
