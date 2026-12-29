@@ -335,6 +335,7 @@ turned on `/script dangerously-allow-all`, it runs as soon as it is in the folde
 | Start programs | blocked | blocked | blocked |
 | Write, empty or delete files | blocked | blocked | blocked |
 | Read your files | blocked | blocked | blocked |
+| Change file permissions | blocked | blocked | blocked |
 | Open sockets | blocked | blocked | blocked |
 | Memory | 128 MB | 128 MB | **not capped** |
 
@@ -352,9 +353,9 @@ and an empty folder, `%LOCALAPPDATA%\Packages\omairc.script.<name>`.
 `client/tests/script_sandbox.rs` tries each of these with and without the limits.
 CI runs it on all three systems.
 
-On Linux, Landlock takes away every file, which needs kernel 6.2 or later. On an older kernel
-no script starts. A script that broke out could still change the permissions of a file you own.
-On macOS the system's own sandbox does it.
+On Linux, Landlock takes away every file, which needs kernel 6.2 or later, and a seccomp filter
+refuses every system call but the 24 that the interpreter needs. If either cannot be set, no
+script starts. On macOS the system's own sandbox does it.
 
 These OS limits matter only if QuickJS itself has a hole, because scripts have no call
 that touches files or sockets. QuickJS is C code, and holes have been found in it, so
@@ -396,6 +397,6 @@ What checking QuickJS 0.18 turned up:
 ## Before this ships
 
 - Windows: delete a script's container when the script goes, and all of them on uninstall.
-- Linux: add a seccomp filter, which would also cover file permissions. macOS: add a memory cap.
+- macOS: add a memory cap.
 - Complete script commands in the slash popup.
 - Decide whether the TUI gets it. That needs a JavaScript interpreter for Go.
