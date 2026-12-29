@@ -46,6 +46,8 @@ fn variables_last_until_the_script_is_stopped() {
         bench.until("s is running");
         bench.go();
         assert_eq!(echoes(&bench.requests()), ["n 1"], "{bad:.20}");
+        // Still allowed, the next one would start by itself, and `allow` would start it twice.
+        bench.host.revoke("s");
     }
 }
 
