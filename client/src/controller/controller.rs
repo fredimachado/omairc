@@ -176,6 +176,8 @@ pub struct Controller {
     /// Where the conversation logs live, when this controller keeps any (the history search
     /// reads them). `None` for the demo and for tests with no transcript root.
     pub(super) transcript_root: Option<std::path::PathBuf>,
+    /// The user's scripts, when this run has any (`scripts.rs`).
+    pub(super) scripts: Option<crate::scripting::host::ScriptHost>,
     pumping: bool,
 }
 
@@ -282,6 +284,7 @@ impl Controller {
             read_markers: super::readmarker::ReadMarkerState::new(),
             arrivals: Vec::new(),
             transcript_root: None,
+            scripts: None,
             pumping: false,
         }
     }
@@ -292,6 +295,7 @@ impl Controller {
         self.drain_reachability();
         self.poll_credential_reads();
         let fired = self.clock.fire_due();
+        self.run_scripts();
         self.pump();
         fired
     }
@@ -573,6 +577,7 @@ impl Controller {
             self.clock.now(),
         );
         self.append_status(entry);
+        self.offer_connect_to_scripts(network_id, &nick);
         self.autoaway_on_registered(network_id);
         self.apply_profile_avatar_on_connect(network_id);
     }
@@ -741,7 +746,9 @@ impl Controller {
                         .insert(network_id.to_owned(), new_nick.clone());
                 }
             }
+            let offered = self.scripts.is_some().then(|| event.clone());
             self.apply(event);
+            self.offer_to_scripts(network_id, &current_nick, offered, message);
             // A JOIN the user cancelled while it was in flight parts again instead of
             // staying in the channel (`TakeCancelledSelfJoin`).
             if let Some((channel, key)) = own_join {

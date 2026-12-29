@@ -9,6 +9,7 @@ pub mod identity;
 pub mod irc;
 pub mod model;
 pub mod net;
+pub mod scripting;
 pub mod session;
 pub mod storage;
 pub mod ui;

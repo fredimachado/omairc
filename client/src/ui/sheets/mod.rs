@@ -10,6 +10,7 @@ pub mod frame;
 pub mod inbox;
 pub mod jump;
 pub mod link;
+pub mod script;
 pub mod search;
 pub mod nick;
 pub mod shortcuts;

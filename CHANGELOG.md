@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The desktop client runs user scripts. A script is a JavaScript file in the
+  `scripts` folder, and an edit takes effect when you save it. Scripts can
+  answer messages and other events, add commands and right-click entries, look
+  after a channel, ask you a question, remember things across restarts and get
+  a page from a web site. Each runs in a sandbox of its own and does only what
+  you agreed to with `/script allow`. The guide is `docs/scripting.md`, with 31
+  examples in `docs/scripts/`.
+- `/script dangerously-allow-all` gives every script in the folder every
+  permission, now and later, and never asks again. The sandbox stays. Add `off`
+  to go back to asking.
+- `Shift+F10` or the menu key opens the right-click menu that scripts add to.
+
 ## [1.13.0] - 2026-12-27
 
 ### Added

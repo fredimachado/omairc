@@ -16,6 +16,7 @@ use crate::ui::sheets::connect::{
 };
 use crate::ui::sheets::filter_sheet::bind_filter_keys;
 use crate::ui::sheets::inbox::bind_inbox_keys;
+use crate::ui::sheets::script::bind_script_keys;
 use crate::ui::shell::Shell;
 
 actions!(
@@ -76,6 +77,7 @@ actions!(
         ConnectAdd,
         ConnectRemove,
         InsertFile,
+        OpenMenu,
     ]
 );
 
@@ -84,6 +86,7 @@ pub fn bind_shell_keys(cx: &mut App) {
     bind_inbox_keys(cx);
     bind_about_keys(cx);
     bind_channel_open_keys(cx);
+    bind_script_keys(cx);
     bind_connect_keys(cx);
     let mut bindings = vec![
         KeyBinding::new("secondary-,", OpenConnect, None),
@@ -123,6 +126,8 @@ pub fn bind_shell_keys(cx: &mut App) {
         KeyBinding::new("alt-a", NextUnread, None),
         KeyBinding::new("alt-shift-a", MarkAllRead, None),
         KeyBinding::new("alt-u", JumpUnseen, None),
+        KeyBinding::new("shift-f10", OpenMenu, None),
+        KeyBinding::new("menu", OpenMenu, None),
         KeyBinding::new("pageup", TranscriptPageUp, None),
         KeyBinding::new("pagedown", TranscriptPageDown, None),
         KeyBinding::new("shift-pageup", TranscriptHalfPageUp, None),
@@ -395,6 +400,9 @@ pub fn wire_shell_actions(root: Div, cx: &mut Context<Shell>) -> Div {
         if !shell.connect_rail_edge(true, window, cx) {
             cx.propagate();
         }
+    }))
+    .on_action(cx.listener(|shell, _: &OpenMenu, window, cx| {
+        shell.open_menu_by_key(window, cx);
     }))
     .on_action(cx.listener(|shell, _: &InsertFile, window, cx| {
         if !shell.chord_live(Chord::InsertFile, window, cx) || !shell.file_offered() {

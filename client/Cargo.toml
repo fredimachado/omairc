@@ -65,6 +65,9 @@ socket2 = "=0.6.5"
 # gpui already builds this exact release; the window-visibility seam reads HWND /
 # NSView / X11 / Wayland handles through it.
 raw-window-handle = "=0.6.2"
+# User scripts (src/scripting/): the QuickJS interpreter, C code built from source. It runs only in
+# the `--script-host` child process, never in the window. Its module loader feature stays off.
+rquickjs = "=0.15.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.61.3", features = [
@@ -93,8 +96,11 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Credentials",
+    "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
     "Win32_System_Pipes",
 ] }
 

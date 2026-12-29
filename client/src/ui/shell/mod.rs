@@ -16,6 +16,7 @@ pub mod modal;
 pub mod net;
 pub mod notifications;
 pub mod readmarker;
+pub mod scripts;
 pub mod search;
 pub mod slash;
 pub mod unread;
@@ -396,6 +397,7 @@ fn connect_seeds(controller: &Controller) -> Vec<crate::model::connect::NetworkS
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.present_script_question(window, cx);
         // Match Qt `OMAIRC_SMOKE`: once a window frame exists, quit ~500 ms later.
         if self.smoke && !self.smoke_quit_armed {
             self.smoke_quit_armed = true;
@@ -616,6 +618,7 @@ impl Render for Shell {
                 on_about: about_handler(entity.clone()),
                 on_select: select_handler(entity.clone()),
                 on_close: close_handler(entity.clone()),
+                on_menu: scripts::conversation_menu_handler(entity.clone()),
                 on_toggle: collapse_handler(entity.clone()),
             },
             &app_style,
@@ -736,6 +739,7 @@ impl Render for Shell {
                         people,
                         self_nick: &self.current_nick(),
                         on_nick: nick_handler(entity.clone()),
+                        on_menu: scripts::member_menu_handler(entity.clone()),
                         on_heading: heading_handler(entity.clone()),
                         focus: &self.member_focus,
                         cursor: members_cursor,
@@ -744,6 +748,7 @@ impl Render for Shell {
                         typing: &typing_nicks,
                         typing_phase: self.typing_phase,
                         away_visible,
+                        tips: self.modal.is_none(),
                     },
                     &app_style,
                     &self.members_scroll,

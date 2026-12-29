@@ -34,6 +34,10 @@ pub const SCROLL_PLACES_FILE: &str = "scrollplaces.ini";
 pub const DRAFTS_FILE: &str = "drafts.json";
 /// Moves the config and state roots under one directory.
 pub const HOME_OVERRIDE_VAR: &str = "OMAIRC_DEV_HOME";
+/// The user's scripts, in the config folder (desktop only).
+pub const SCRIPTS_FOLDER: &str = "scripts";
+/// Overrides the scripts folder. The demo runs scripts only when this is set.
+pub const SCRIPTS_DIR_VAR: &str = "OMAIRC_SCRIPTS_DIR";
 /// Overrides the on-disk transcript log root (`OMAIRC_TRANSCRIPT_ROOT`).
 pub const TRANSCRIPT_ROOT_VAR: &str = "OMAIRC_TRANSCRIPT_ROOT";
 
@@ -228,6 +232,25 @@ pub fn window_path() -> PathBuf {
 
 pub fn scroll_places_path() -> PathBuf {
     scroll_places_path_for(&Env::from_process(), Platform::current())
+}
+
+/// The folder scripts are read from, or `None` when the platform config root is unknown.
+pub fn scripts_dir() -> Option<PathBuf> {
+    scripts_dir_override()
+        .or_else(|| Some(config_dir_for(&Env::from_process(), Platform::current())?.join(SCRIPTS_FOLDER)))
+}
+
+/// Where the scripts' variables are kept.
+pub fn script_vars_dir() -> PathBuf {
+    state_dir_for(&Env::from_process(), Platform::current()).join("script-vars")
+}
+
+pub fn scripts_dir_is_overridden() -> bool {
+    scripts_dir_override().is_some()
+}
+
+fn scripts_dir_override() -> Option<PathBuf> {
+    std::env::var_os(SCRIPTS_DIR_VAR).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 pub fn drafts_path() -> PathBuf {

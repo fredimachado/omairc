@@ -9,8 +9,9 @@ use super::snapshots::state_text;
 impl Controller {
     /// Stops every session as the app quits, so each refreshes its STS expiry on the way out
     /// (`Controller.Shutdown` in the TUI). Unlike `disconnect`, it sends no QUIT.
-    pub fn shutdown(&self) {
+    pub fn shutdown(&mut self) {
         self.manager.stop_all();
+        self.save_script_vars();
     }
 
     /// Sends QUIT and stops `network_id`'s session (`Disconnect`). Returns false when

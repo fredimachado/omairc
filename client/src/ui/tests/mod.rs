@@ -11,6 +11,7 @@ mod replies;
 mod reader_position;
 mod remove;
 mod scroll_place;
+mod scripts;
 mod scroll_restore;
 mod search;
 mod sheets;

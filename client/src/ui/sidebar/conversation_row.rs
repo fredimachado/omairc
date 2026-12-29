@@ -3,6 +3,7 @@ use gpui::{div, prelude::*, ImageSource, MouseButton};
 use crate::controller::snapshots::ConversationRow;
 use crate::model::presence::sidebar_dm_presence_dot_visible;
 use crate::model::{ConversationRef, Style};
+use crate::ui::shell::scripts::MenuHandler;
 use crate::ui::widgets::avatar::avatar_with_presence;
 use crate::ui::widgets::badge::unread_badge;
 use crate::ui::widgets::bot_mark::bot_mark;
@@ -28,7 +29,7 @@ pub struct RowLook {
 /// One channel or direct message row: 36 tall
 /// inset 8. A click reports `target` to `on_select`; a middle click, on a channel
 /// or a direct message alike, reports it to `on_close`. The controller decides
-/// whether the row closes: a joined channel does not.
+/// whether the row closes: a joined channel does not. A right click goes to `on_menu`.
 pub fn conversation_row(
     target: ConversationRef,
     conv: &ConversationRow,
@@ -36,6 +37,7 @@ pub fn conversation_row(
     style: &Style,
     on_select: Handler<ConversationRef>,
     on_close: Handler<ConversationRef>,
+    on_menu: MenuHandler<ConversationRef>,
 ) -> impl IntoElement {
     let ink = to_gpui(style.ink_color());
     let muted = to_gpui(style.muted_color());
@@ -66,6 +68,10 @@ pub fn conversation_row(
         .on_mouse_down(MouseButton::Left, {
             let target = target.clone();
             move |_, window, cx| on_select(target.clone(), window, cx)
+        })
+        .on_mouse_down(MouseButton::Right, {
+            let target = target.clone();
+            move |press, window, cx| on_menu((target.clone(), press.position), window, cx)
         })
         .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
             on_close(target.clone(), window, cx);

@@ -10,7 +10,7 @@
 //! (sidebar order and collapse), `reads` (what the shell draws), `demo` (the
 //! `--demo-server` wiring and the test-only `#bench` seed), `transports` (the
 //! transport seam), and
-//! `console` and `snapshots` (the Status ring and the row shapes). The slash path is
+//! `scripts` (what user scripts see and send), `console` and `snapshots` (the Status ring and the row shapes). The slash path is
 //! `commanddispatcher` (every verb's decision, and the composer's submit rule), with the
 //! modules it calls: `stores` (ignore, mute, monitor and highlight lists)
 //! `monitorcoordinator` (MONITOR), `autoawayruntime` (idle and grace timers)
@@ -51,6 +51,7 @@ pub mod persistence;
 pub mod reads;
 pub mod replyrouter;
 pub mod replytext;
+pub mod scripts;
 pub mod scrollplace;
 pub mod search;
 pub mod selection;

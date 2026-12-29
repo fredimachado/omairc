@@ -23,6 +23,10 @@ pub enum Sheet {
     ChannelList,
     /// The history search (Ctrl+Shift+F).
     Search,
+    /// The entries user scripts add to a right-click menu.
+    ScriptMenu,
+    /// A question a user script asks.
+    ScriptQuestion,
 }
 
 /// What the chord decision can see. Built by the shell from its state.
@@ -140,6 +144,9 @@ pub enum Chord {
     ConnectRemove,
     /// Ctrl+Shift+U: opens the file picker when the server offers FILEHOST.
     InsertFile,
+    /// Shift+F10 and the menu key: the right-click menu from the keyboard. It shows only what
+    /// user scripts add, so the shortcuts sheet does not list it.
+    ScriptMenu,
 }
 
 /// Whether the chord is live in `ctx`. "No overlay" chords need no sheet and no
@@ -247,6 +254,7 @@ pub fn chord_enabled(chord: Chord, ctx: &ChordContext) -> bool {
         Chord::MarkAllRead => base_live,
         // The unseen jump moves a transcript, so it needs a conversation on screen.
         Chord::Unseen => on_conversation,
+        Chord::ScriptMenu => sheet_free && on_conversation,
         Chord::WalkConversationDown
         | Chord::WalkConversationUp
         | Chord::WalkNetworkRight
