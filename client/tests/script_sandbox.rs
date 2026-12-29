@@ -58,6 +58,18 @@ fn the_shipped_binary_runs_a_script() {
     assert!(answer.contains("Echo"), "it still runs after that: {answer}");
 }
 
+/// Proves something only where the system's own time zone is not UTC.
+#[test]
+fn the_shipped_binary_knows_the_time_zone() {
+    prepare("test-one").unwrap();
+    let mut process = start("test-one", Path::new(OMAIRC), &[HOST_FLAG]).unwrap();
+    let load = r#"{"Load":{"source":"function cmd_zone(e) { echo(\"\" + -new Date().getTimezoneOffset()); }"}}"#;
+    assert!(ask(&mut process, load).contains("Loaded"));
+    let answer = ask(&mut process, r#"{"Call":{"function":"cmd_zone","event":{},"vars":{}}}"#);
+    let minutes = chrono::Local::now().offset().local_minus_utc() / 60;
+    assert!(answer.contains(&format!(r#"{{"Echo":{{"text":"{minutes}"}}}}"#)), "{minutes} {answer}");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_script_process_refuses_to_run_uncontained() {
