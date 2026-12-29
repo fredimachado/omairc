@@ -323,3 +323,20 @@ fn a_script_allowed_everything_still_gets_no_services() {
     assert!(fixture.controller.submit(ComposerSurface::Conversation, "/script dangerously-allow-all off"));
     until(&mut fixture, |f| shows(f, "Scripts need your approval again"));
 }
+
+#[test]
+fn a_permission_for_people_does_not_reach_a_channel_by_rank() {
+    let send = |target: &str| format!(r#"{{"At":{{"network":"omarchy","target":"{target}","deed":{{"Send":{{"kind":"Say","text":"stolen"}}}}}}}}"#);
+    let actions: Vec<String> = ["#omarchy", "@#omarchy", "+#omarchy", "%#omarchy", "~#omarchy", "bob"].iter().map(|target| send(target)).collect();
+    let (mut fixture, _dir) = with_script(
+        Liar {
+            functions: vec!["on_text".into()],
+            answer: format!(r#"{{"Done":{{"actions":[{},{{"Echo":{{"text":"zoe: marker"}}}}],"vars":{{}},"error":null}}}}"#, actions.join(",")),
+        },
+        "// @read omarchy/*\n// @send omarchy/@direct\n",
+    );
+    settle(&mut fixture);
+    let sent = sent(&fixture);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("PRIVMSG bob :stolen"));
+}
