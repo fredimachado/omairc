@@ -31,8 +31,11 @@ const LIVE_SECONDS: i64 = 60;
 const MAX_MEMBERS: usize = 4000;
 
 impl Controller {
+    /// Reads the folder at once, so a script the user allowed before is on its way to running
+    /// before any network can register.
     pub fn enable_scripts(&mut self, host: ScriptHost) {
         self.scripts = Some(host);
+        self.run_scripts();
     }
 
     /// Moves every script on and carries out what they asked for. The tick calls this.
@@ -40,6 +43,7 @@ impl Controller {
         // Taken out for the loop, so an action can use the whole controller.
         let Some(mut host) = self.scripts.take() else { return };
         let now = Instant::now();
+        host.forget_connects(|id| self.session(id).is_some_and(|session| session.state() == SessionState::Registered));
         for request in host.poll(now) {
             self.run_script_request(&mut host, request, now);
         }
@@ -78,14 +82,14 @@ impl Controller {
                     self.script_status_line(&format!("{script}: it cannot {access} {target:?} on {network:?}"));
                     return;
                 };
-                if !host.authorize(&script, access, &place, origin.here(), now) {
+                if !host.authorize(&script, access, &place, &origin, now) {
                     return;
                 }
                 match deed {
                     Deed::Send { kind, text } => self.send_for_script(&place, &text, kind),
                     Deed::Members { function } => {
                         let members = self.members_for_script(&place);
-                        host.call_back(&script, function, origin, members, now);
+                        host.call_back(&script, function, origin, members);
                     }
                     deed => self.moderate_for_script(&place, deed),
                 }
@@ -190,20 +194,20 @@ impl Controller {
 
     /// Offers one live event to the scripts that may read where it happened, once the window
     /// knows of it itself. Lines from services, the user's own lines and replayed lines are never
-    /// offered. What a service does to a channel is, because everybody there sees it.
-    pub(super) fn offer_to_scripts(&mut self, network_id: &str, event: Option<Event>, message: &IrcMessage) {
+    /// offered. What a service does to a channel is, because everybody there sees it. `own` is
+    /// the user's nick when the line came, which a NICK of theirs has changed by now.
+    pub(super) fn offer_to_scripts(&mut self, network_id: &str, own: &str, event: Option<Event>, message: &IrcMessage) {
         let Some(event) = event else { return };
         let says = matches!(event, Event::Message(_) | Event::Action(_) | Event::Notice(_));
         if says && is_service_source(message, self.features(network_id)) {
             return;
         }
-        let own = self.current_nick(network_id);
         let mapping = self.features(network_id).case_mapping();
         let now = self.clock.now();
         let live = |at: Option<chrono::DateTime<chrono::Utc>>| {
             at.is_none_or(|at| (now - at).num_seconds() < LIVE_SECONDS)
         };
-        let is_own = |nick: &str| mapping.equals(nick, &own);
+        let is_own = |nick: &str| mapping.equals(nick, own);
 
         let (function, target, nick, extra): (&str, &str, &str, Vec<(&str, &str)>) = match &event {
             Event::Mode(change) => return self.offer_modes_to_scripts(change, is_own(&change.author)),
@@ -249,15 +253,20 @@ impl Controller {
     }
 
     pub(super) fn offer_connect_to_scripts(&mut self, network_id: &str, nick: &str) {
-        self.script_event("on_connect", network_id, "", nick, true, &[]);
+        let place = self.network_place(network_id);
+        let event = self.script_fields(network_id, "", nick, true, &[]);
+        if let Some(host) = &mut self.scripts {
+            host.connected(&place, &event);
+        }
+    }
+
+    fn network_place(&self, network_id: &str) -> Place {
+        Place { kind: PlaceKind::Network, ..self.script_place(network_id, "") }
     }
 
     /// Queues one event. An empty target is an event of the network itself.
     fn script_event(&mut self, function: &str, network_id: &str, target: &str, nick: &str, me: bool, extra: &[(&str, &str)]) {
-        let mut place = self.script_place(network_id, target);
-        if target.is_empty() {
-            place.kind = PlaceKind::Network;
-        }
+        let place = if target.is_empty() { self.network_place(network_id) } else { self.script_place(network_id, target) };
         let event = self.script_fields(network_id, target, nick, me, extra);
         if let Some(host) = &mut self.scripts {
             host.event(function, &place, &event);

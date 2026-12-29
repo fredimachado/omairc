@@ -18,6 +18,7 @@ use super::permission::{allows, parse_header, Access, Place, PlaceKind, Rule, Sc
 use super::protocol::{Action, AskKind, Deed, Fields, FromScript, SendKind, ToScript};
 
 mod kept;
+mod lifecycle;
 
 /// Runs scripts with the real interpreter loop on a thread.
 pub(crate) struct EngineThread;
@@ -451,6 +452,11 @@ impl Bench {
         lines
     }
 
+    /// Whether the script may do `access` in #a, as part of what it did when it asked for `request`.
+    fn may(&mut self, access: Access, request: &Request) -> bool {
+        self.host.authorize("s", access, &place("id-n", "#a", PlaceKind::Channel), &request.origin, self.now)
+    }
+
     fn text(&mut self) {
         self.host.event("on_text", &place("id-n", "#a", PlaceKind::Channel), &Fields::new());
     }
@@ -519,7 +525,7 @@ fn an_edit_runs_at_once_and_keeps_variables() {
     bench.text();
     assert_eq!(echoes(&bench.requests()), ["new 7"]);
     let send = place("id-n", "#a", PlaceKind::Channel);
-    assert!(!bench.host.authorize("s", Access::Send, &send, None, bench.now), "the edit gave up @send, so it is gone");
+    assert!(!bench.host.authorize("s", Access::Send, &send, &Origin::default(), bench.now), "the edit gave up @send, so it is gone");
 
     bench.save("// @read n/#a\n// @read n/@direct\nfunction on_text(e) { echo(\"wider\"); }");
     bench.until("needs your approval");
@@ -585,13 +591,13 @@ fn sends_are_limited() {
     bench.until("s is running");
     let to = place("id-n", "#a", PlaceKind::Channel);
     let mut now = bench.now;
-    let sent = (0..50).filter(|_| bench.host.authorize("s", Access::Send, &to, None, now)).count();
+    let sent = (0..50).filter(|_| bench.host.authorize("s", Access::Send, &to, &Origin::default(), now)).count();
     assert_eq!(sent, 5);
     assert_eq!(bench.host.take_notices().len(), 1, "one notice, not one per line");
     now += Duration::from_secs(4);
-    let sent = (0..50).filter(|_| bench.host.authorize("s", Access::Send, &to, None, now)).count();
+    let sent = (0..50).filter(|_| bench.host.authorize("s", Access::Send, &to, &Origin::default(), now)).count();
     assert_eq!(sent, 2);
-    assert!(!bench.host.authorize("s", Access::Send, &place("id-n", "#b", PlaceKind::Channel), None, now + Duration::from_secs(60)));
+    assert!(!bench.host.authorize("s", Access::Send, &place("id-n", "#b", PlaceKind::Channel), &Origin::default(), now + Duration::from_secs(60)));
 }
 
 /// `EngineThread` with a web of one page.
@@ -617,6 +623,7 @@ fn a_web_reply_comes_back_to_the_command_that_asked() {
     let mut bench = Bench::started(
         Web(Arc::clone(&asked)),
         r#"// @web wttr.in
+// @send here
 function cmd_go(e) { web_get("https://wttr.in/Lisbon", "got"); }
 function got(e) { echo(`${e.nick} ${e.status} ${e.body}${e.error}`); }
 function cmd_other(e) { web_get("https://example.com/", "got"); web_get("http://wttr.in/", "got"); }"#,
@@ -624,7 +631,7 @@ function cmd_other(e) { web_get("https://example.com/", "got"); web_get("http://
     bench.go();
     let requests = bench.requests();
     assert_eq!(echoes(&requests), ["me 200 sunny"]);
-    assert!(requests[0].origin.here().is_some(), "the answer still belongs to the command");
+    assert!(bench.may(Access::Send, &requests[0]), "the answer still belongs to the command");
     assert!(bench.host.command("other", Origin::default()));
     bench.until("only the hosts in its");
     assert_eq!(*asked.lock().unwrap(), ["https://wttr.in/Lisbon"]);
@@ -681,12 +688,14 @@ function later(e) { confirm("From a timer?", "got"); }"#;
 /// `here` ends a minute after the user acted, however long a script passes it along.
 #[test]
 fn a_script_cannot_stretch_what_the_user_asked_for() {
-    let mut bench = Bench::started(Web(Arc::default()), "// @web wttr.in\nfunction cmd_go(e) { web_get(\"https://wttr.in/\", \"again\"); }\nfunction again(e) { echo(\"x\"); web_get(\"https://wttr.in/\", \"again\"); }");
+    let mut bench = Bench::started(Web(Arc::default()), "// @web wttr.in\n// @send here\nfunction cmd_go(e) { web_get(\"https://wttr.in/\", \"again\"); }\nfunction again(e) { echo(\"x\"); web_get(\"https://wttr.in/\", \"again\"); }");
     bench.go();
-    assert!(bench.requests()[0].origin.here().is_some());
+    let request = bench.requests().remove(0);
+    assert!(bench.may(Access::Send, &request));
     bench.now += Duration::from_secs(61);
     bench.requests();
-    assert!(bench.requests()[0].origin.here().is_none());
+    let request = bench.requests().remove(0);
+    assert!(!bench.may(Access::Send, &request));
 }
 
 #[test]

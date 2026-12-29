@@ -65,7 +65,7 @@ fn everything_is_the_users_to_give_and_to_take_back() {
     let mut bench = open();
     bench.poll();
     let far = place("id-other", "bob", PlaceKind::Direct);
-    let may = |bench: &mut Bench, access| bench.host.authorize("s", access, &far, None, bench.now);
+    let may = |bench: &mut Bench, access| bench.host.authorize("s", access, &far, &Origin::default(), bench.now);
 
     assert!(bench.host.allow_all(bench.now)[0].starts_with("DANGER"), "once is not enough");
     assert!(!bench.host.list()[0].contains("DANGER"));

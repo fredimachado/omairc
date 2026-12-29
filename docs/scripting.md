@@ -21,7 +21,8 @@ function cmd_dice(e) {
 ```
 
 More than thirty ready scripts are in [scripts/](scripts/README.md). To try them without a real network, point
-the demo at a folder of scripts. It forgets what you allowed when it closes.
+the demo at a folder of scripts. It forgets what you allowed when it closes. You can allow any of
+them, and [16 run at once](#how-many-scripts).
 
 ```powershell
 $env:OMAIRC_SCRIPTS_DIR = "$PWD\docs\scripts"; cargo run --manifest-path client/Cargo.toml -- --demo-server
@@ -54,7 +55,7 @@ A script asks for access in comment lines at the top of the file.
 | `// @send <network>/@direct` | May send direct messages to people |
 | `// @moderate <network>/<channel>` or `<network>/*` | May kick, ban, and set modes and the topic there |
 | `// @join <network>/<channel>` or `<network>/*` | May join and leave there |
-| `// @send here`, `// @moderate here`, `// @read here` | The same, in the conversation where you use its command or menu entry, for one minute. `@read here` gives only the member list |
+| `// @send here`, `// @moderate here`, `// @read here` | The same, in the conversation where you use its command or menu entry, for one minute. What the script asks for after that is refused, even if it began in time. `@read here` gives only the member list |
 | `// @menu` | Adds entries to the right-click menus |
 | `// @ask` | May ask you a question, only within a minute of you using its command or menu entry |
 | `// @web <host>` | May send web requests to that one host |
@@ -98,7 +99,9 @@ goes on with only that.
 Functions with these names are called. Write them as `function on_text(e) { }`, not as
 `const on_text = ...`. Code outside a function runs once, when the script loads, and
 nothing it sends or shows then goes anywhere. Your own variables last until the script
-reloads. Use `set_var` for anything that must survive an edit or a restart.
+reloads. Use `set_var` for anything that must survive an edit or a restart. An edit also ends
+the timers, web requests and questions of the copy before it. An answer you give after that
+goes nowhere, and Status says so.
 
 | Function | Fields of `e`, besides `network` (its id), `target`, `nick`, `me`, `my_nick` and `time` |
 |---|---|
@@ -116,6 +119,10 @@ reloads. Use `set_var` for anything that must survive an edit or a restart.
 
 In a channel, `e` also has `rank` (the nick's symbol, such as `@` or `+`), `op` (true when the
 nick has ops or higher) and `my_op` (the same for you).
+
+`on_connect` comes once for each time a network connects. A script you allowed that has not
+started yet gets it when it starts, if the network is still connected. A script you allow, edit or reload
+while the network is connected does not get it until the next time.
 
 Right-click a nick in the member list, or a row in the sidebar. `Shift+F10` or the menu key
 opens the same menu for the member under the cursor, or for the open conversation. Nothing
@@ -186,6 +193,12 @@ a browser or Node. There is no `require`, `import`, `fetch`, `setTimeout` or `pr
 | Custom dialogs and windows, `@windows`, sounds | Not in this version |
 | `on INPUT` | Left out. It would see passwords typed as `/ns identify` |
 | Files, raw sockets, `/run`, `/dll`, `$eval`, `$decode` | Left out on purpose |
+
+### How many scripts
+
+Omairc reads up to 200 scripts in the folder and runs up to 16 at once, because each running
+script has a process of its own. An allowed script over the 16 waits, and starts when another
+one stops. `/script` and Status say so.
 
 ## How it is contained
 

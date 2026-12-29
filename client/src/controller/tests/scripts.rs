@@ -131,6 +131,74 @@ fn a_command_answers_where_it_was_typed() {
     assert!(!fixture.controller.submit(ComposerSurface::Conversation, "/nope"), "an unknown command stays refused");
 }
 
+/// The window knows the new nick before the scripts hear of the change.
+#[test]
+fn a_nick_change_of_the_user_is_marked_as_theirs() {
+    let (mut fixture, _dir) = with_script(
+        EngineThread,
+        "// @read omarchy/*\nfunction on_nick(e) { echo(`nick ${e.nick} ${e.new_nick} ${e.my_nick} ${e.me}`); }",
+    );
+    let first = fixture.controller.current_nick_for(OMARCHY);
+    let mut change = |old: &str, new: &str, mine: &str, me: bool| {
+        fixture.deliver(OMARCHY, &format!(":{old}!u@host NICK :{new}"));
+        until(&mut fixture, |f| shows(f, &format!("nick {old} {new} {mine} {me}")));
+    };
+    change(&first, "Other[Name", "Other[Name", true);
+    change("bob", "robert", "Other[Name", false);
+    change("Other[Name", "other[name", "other[name", true);
+    // In the case mapping of this network `{` is the lower case of `[`.
+    change("OTHER{NAME", "me", "me", true);
+}
+
+/// Every way a network can go away ends an `on_connect` that no script has had yet.
+#[test]
+fn a_connect_waits_for_the_script_but_not_past_the_connection() {
+    let source = "// @read omarchy/*\nfunction on_connect(e) { echo(`up ${e.network} ${e.my_nick}`); }";
+    let ups = |f: &Fixture| status_text(&f.controller, OMARCHY).iter().filter(|line| line.contains("[s] up omarchy")).count();
+    let (mut fixture, _dir) = with_script(EngineThread, source);
+    assert_eq!(ups(&fixture), 0, "allowed while the network was already connected");
+
+    let reload = |fixture: &mut Fixture| {
+        fixture.controller.submit(ComposerSurface::Conversation, "/script stop s");
+        for _ in 0..2 {
+            fixture.controller.submit(ComposerSurface::Conversation, "/script allow s");
+        }
+    };
+    let running = |f: &Fixture| status_text(&f.controller, OMARCHY).iter().filter(|line| line.contains("s is running")).count();
+    reload(&mut fixture);
+    let nick = fixture.controller.current_nick_for(OMARCHY);
+    fixture.controller.offer_connect_to_scripts(OMARCHY, &nick);
+    until(&mut fixture, |f| ups(f) == 1);
+
+    reload(&mut fixture);
+    fixture.controller.offer_connect_to_scripts(OMARCHY, &nick);
+    let before = running(&fixture);
+    fixture.controller.session(OMARCHY).unwrap().stop();
+    until(&mut fixture, |f| running(f) == before + 1);
+    for _ in 0..50 {
+        fixture.controller.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(ups(&fixture), 1, "the network is gone, so its connect is old news");
+}
+
+/// At startup a network may register before the first tick after the scripts are there.
+#[test]
+fn a_script_allowed_before_is_ready_for_the_first_connect() {
+    let dir = TempDir::new("controller-scripts");
+    std::fs::write(dir.path().join("s.js"), "// @read omarchy/*\nfunction on_connect(e) { echo(\"up\"); }").unwrap();
+    let backing = MemoryBacking::default();
+    let host = || ScriptHost::new(dir.path().to_owned(), None, Box::new(EngineThread), Box::new(backing.clone()));
+    let mut fixture = Fixture::seeded();
+    fixture.controller.enable_scripts(host());
+    for _ in 0..2 {
+        fixture.controller.submit(ComposerSurface::Conversation, "/script allow s");
+    }
+    fixture.controller.enable_scripts(host());
+    fixture.controller.offer_connect_to_scripts(OMARCHY, "me");
+    until(&mut fixture, |f| shows(f, "[s] up"));
+}
+
 #[test]
 fn a_script_opens_no_conversation() {
     let (mut fixture, _dir) = with_script(

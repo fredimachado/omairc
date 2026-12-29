@@ -85,7 +85,6 @@ impl ScriptHost {
         }
         self.save_grants();
         // None of them outlives the approval, even if its new copy fails to load.
-        self.question = None;
         for script in self.scripts.values_mut() {
             script.stop("starting again".to_owned());
         }
@@ -116,7 +115,6 @@ impl ScriptHost {
         } else if !allowed {
             return format!("There is no script called {name}");
         }
-        self.question.take_if(|question| question.script == name);
         self.save_grants();
         let kept = self.vars_file(name).filter(|file| file.exists());
         if let Some(error) = kept.and_then(|file| std::fs::remove_file(file).err()) {
@@ -138,13 +136,14 @@ impl ScriptHost {
 
     /// The lines `/script` shows.
     pub fn list(&self) -> Vec<String> {
-        if self.scripts.is_empty() {
-            return vec![format!("No scripts. Put a .js file in {}", self.dir.display())];
-        }
         let mut lines = Vec::new();
         if self.allows_all() {
             lines.push("DANGER: every script is allowed everything. /script dangerously-allow-all off ends it".to_owned());
         }
+        if self.scripts.is_empty() {
+            lines.push(format!("No scripts. Put a .js file in {}", self.dir.display()));
+        }
+        lines.extend(self.unread_line());
         for (name, script) in &self.scripts {
             let state = match (&script.running, &script.incoming) {
                 (Some(_), _) => "running",
