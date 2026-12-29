@@ -118,6 +118,27 @@ fn a_script_menu_works_by_mouse_and_by_key(cx: &mut gpui::TestAppContext) {
     assert_eq!(sheet(&ui), None);
 }
 
+/// The answer to a question on screen goes to the copy that asked, or nowhere.
+#[gpui::test]
+fn an_edit_takes_the_question_on_screen_out_of_use(cx: &mut gpui::TestAppContext) {
+    let mut ui = fixture::open(cx);
+    let dir = with_script(&mut ui);
+    ui.keys("shift-f10 enter");
+    until(&mut ui, "the question shows", |ui| sheet(ui) == Some(Sheet::ScriptQuestion));
+    let status = |ui: &SeededShell, text: &str| {
+        ui.shell.read_with(ui.cx, |shell, _| {
+            shell.controller.status_lines(OMARCHY).iter().filter(|entry| entry.text.contains(text)).count()
+        })
+    };
+    std::fs::write(dir.path().join("fun.js"), format!("{SCRIPT}// edited\n")).unwrap();
+    until(&mut ui, "the edit runs", |ui| status(ui, "fun is running") == 2);
+    // It stays open, so what the user is typing does not end up in the composer.
+    ui.keys("t e n enter");
+    assert_eq!(sheet(&ui), None);
+    until(&mut ui, "the user hears why", |ui| status(ui, "nothing was done") == 1);
+    assert!(!wrote(&ui, "notes"));
+}
+
 #[gpui::test]
 fn a_question_waits_for_an_empty_composer(cx: &mut gpui::TestAppContext) {
     let mut ui = fixture::open(cx);

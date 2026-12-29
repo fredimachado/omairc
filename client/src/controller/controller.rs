@@ -748,7 +748,7 @@ impl Controller {
             }
             let offered = self.scripts.is_some().then(|| event.clone());
             self.apply(event);
-            self.offer_to_scripts(network_id, offered, message);
+            self.offer_to_scripts(network_id, &current_nick, offered, message);
             // A JOIN the user cancelled while it was in flight parts again instead of
             // staying in the channel (`TakeCancelledSelfJoin`).
             if let Some((channel, key)) = own_join {

@@ -46,6 +46,7 @@ impl ScriptHost {
             script.waiting
                 || script.incoming.is_some()
                 || !script.queue.is_empty()
+                || !script.connects.is_empty()
                 || !script.web.is_empty()
                 || script.running.as_ref().is_some_and(|runner| runner.due.is_some())
         })

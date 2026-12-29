@@ -30,8 +30,11 @@ const SCAN_EVERY: Duration = Duration::from_secs(1);
 /// How long a script may take to answer one event, and to start.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
-/// The most scripts, and the most events that wait for one script.
-const MAX_SCRIPTS: usize = 16;
+/// The most scripts that run at once. Each has a process, with up to 128 MB.
+const MAX_RUNNING: usize = 16;
+/// The most scripts read from the folder. One that does not run costs only its text, up to 64 KB.
+const MAX_SCRIPTS: usize = 200;
+/// The most events that wait for one script.
 const MAX_QUEUE: usize = 100;
 /// A script that fails this many times in a row stops.
 const MAX_FAILURES: u32 = 5;
@@ -76,9 +79,9 @@ impl Origin {
         (field("network"), field("target"))
     }
 
-    /// The conversation of the user's action, for `here`.
-    pub fn here(&self) -> Option<&Place> {
-        self.asked.as_ref()?.place.as_ref()
+    /// The user's action, while it still counts.
+    fn recent(&self, now: Instant) -> Option<&Asked> {
+        self.asked.as_ref().filter(|asked| asked.until > now)
     }
 }
 
@@ -91,6 +94,8 @@ struct Call {
 
 /// One running copy of a script.
 struct Runner {
+    /// No other copy of any script has this number.
+    copy: u64,
     link: Link,
     /// Empty until the script has loaded.
     functions: BTreeSet<String>,
@@ -201,7 +206,7 @@ struct Script {
     running: Option<Runner>,
     /// A saved edit that has not finished loading. The old copy runs until it has.
     incoming: Option<Runner>,
-    /// It may start, once the launcher is ready.
+    /// It may start, once the launcher is ready and there is room.
     waiting: bool,
     /// Why nothing runs, for `/script`.
     stopped: String,
@@ -211,6 +216,8 @@ struct Script {
     timers: BTreeMap<String, Timer>,
     web: Vec<WebWait>,
     queue: VecDeque<Call>,
+    /// The `on_connect` of each network that this script has not had yet.
+    connects: BTreeMap<String, (Place, Fields)>,
     failures: u32,
     last_error: String,
     /// Everything that sends a line to the server.
@@ -231,6 +238,8 @@ pub struct Question {
     pub script: String,
     pub kind: AskKind,
     pub text: String,
+    /// The copy that asked. No other copy gets the answer.
+    copy: u64,
     function: String,
     origin: Origin,
 }
@@ -246,6 +255,8 @@ pub enum MenuPlace {
 pub struct MenuEntry {
     pub script: String,
     pub label: String,
+    /// The copy that added it. A pick reaches no other copy.
+    copy: u64,
     function: String,
 }
 
@@ -287,6 +298,10 @@ pub struct ScriptHost {
     only: Option<String>,
     /// How far a trial has skipped ahead. Zero in the window.
     ahead: Duration,
+    /// How many copies have started.
+    copies: u64,
+    /// How many scripts in the folder are over `MAX_SCRIPTS`.
+    unread: usize,
 }
 
 impl ScriptHost {
@@ -319,6 +334,8 @@ impl ScriptHost {
             all_shown: false,
             only: None,
             ahead: Duration::ZERO,
+            copies: 0,
+            unread: 0,
         }
     }
 
@@ -358,7 +375,7 @@ impl ScriptHost {
         for (name, script) in &mut self.scripts {
             script.finish_loading(name, now, &mut self.notices);
             script.collect(name, now, &mut requests, &mut self.notices);
-            script.collect_web(now);
+            script.collect_web();
             script.fire_timers(now);
             script.start_next_call(name, now, &mut self.notices);
             if let Err(error) = script.vars.save(Some(now)) {
@@ -370,9 +387,7 @@ impl ScriptHost {
             let Request { script, action, origin } = request;
             match action {
                 Action::WebGet { url, function } => self.web_get(&script, &url, function, origin, now),
-                Action::Ask { kind, text, function } => {
-                    self.ask(Question { script, kind, text, function, origin }, now);
-                }
+                Action::Ask { kind, text, function } => self.ask(&script, kind, text, function, origin, now),
                 action => left.push(Request { script, action, origin }),
             }
         }
@@ -393,36 +408,61 @@ impl ScriptHost {
         }
     }
 
-    fn ask(&mut self, question: Question, now: Instant) {
-        let name = question.script.clone();
-        let Some(script) = self.scripts.get_mut(&name) else { return };
+    /// Whether the copy that asked, or that added a menu entry, still runs.
+    fn runs(&self, name: &str, copy: u64) -> bool {
+        self.scripts.get(name).and_then(|script| script.running.as_ref()).is_some_and(|runner| runner.copy == copy)
+    }
+
+    /// `runs`, and tells the user when it does not.
+    fn still_runs(&mut self, name: &str, copy: u64) -> bool {
+        let runs = self.runs(name, copy);
+        if !runs {
+            self.notices.push(format!("{name} was changed or stopped in the meantime, so nothing was done"));
+        }
+        runs
+    }
+
+    fn can_answer(&self, question: &Question, now: Instant) -> bool {
+        self.runs(&question.script, question.copy) && question.origin.recent(now).is_some()
+    }
+
+    fn ask(&mut self, name: &str, kind: AskKind, text: String, function: String, origin: Origin, now: Instant) {
+        let taken = self.question.as_ref().is_some_and(|question| self.can_answer(question, now));
+        let Some(script) = self.scripts.get_mut(name) else { return };
         let Some(runner) = &script.running else { return };
         let problem = if !holds(&runner.rules, &Rule::Ask) {
             "it may not ask questions without // @ask at the top"
-        } else if !question.origin.asked.as_ref().is_some_and(|asked| asked.until > now) {
+        } else if origin.recent(now).is_none() {
             // Otherwise a chat line could put a window in front of the user.
             "it may ask a question only right after you use its command or menu"
-        } else if self.question.is_some() {
+        } else if taken {
             "only one question can wait at a time"
         } else {
-            self.question = Some(question);
+            let (script, copy) = (name.to_owned(), runner.copy);
+            self.question = Some(Question { script, kind, text, copy, function, origin });
             return;
         };
-        script.report(&name, problem, &mut self.notices);
+        script.report(name, problem, &mut self.notices);
     }
 
     pub fn has_question(&self) -> bool {
-        self.question.is_some()
+        self.question.as_ref().is_some_and(|question| self.runs(&question.script, question.copy))
     }
 
-    /// The question to show now. One that waited too long is dropped.
+    /// The question to show now. One that waited too long, or whose copy is gone, is dropped.
     pub fn take_question(&mut self, now: Instant) -> Option<Question> {
-        self.question.take().filter(|question| question.origin.asked.as_ref().is_some_and(|asked| asked.until > now))
+        let question = self.question.take()?;
+        self.can_answer(&question, now).then_some(question)
     }
 
     /// Hands the answer to the script. `None` means the user closed the question.
     pub fn answer(&mut self, question: Question, answer: Option<String>, now: Instant) {
-        let Question { script, kind, function, origin, .. } = question;
+        let Question { script, kind, copy, function, origin, .. } = question;
+        // Closing a question of a copy that is gone needs no word.
+        let runs = if answer.is_some() { self.still_runs(&script, copy) } else { self.runs(&script, copy) };
+        if !runs {
+            return;
+        }
         let value = match kind {
             AskKind::Confirm => Value::Bool(answer.is_some()),
             // The field has no limit of its own.
@@ -430,13 +470,13 @@ impl ScriptHost {
         };
         let place = origin.asked.and_then(|asked| asked.place);
         let result = Fields::from_iter([("answer".to_owned(), value)]);
-        self.call_back(&script, function, Origin::user(place, origin.event, now), result, now);
+        self.call_back(&script, function, Origin::user(place, origin.event, now), result);
     }
 
     /// Calls `function` with the result of something `script` asked for.
-    pub fn call_back(&mut self, script: &str, function: String, origin: Origin, result: Fields, now: Instant) {
+    pub fn call_back(&mut self, script: &str, function: String, origin: Origin, result: Fields) {
         if let Some(script) = self.scripts.get_mut(script) {
-            script.call_back(function, origin, result, now);
+            script.call_back(function, origin, result);
         }
     }
 
@@ -444,15 +484,18 @@ impl ScriptHost {
     pub fn menu(&self, place: MenuPlace) -> Vec<MenuEntry> {
         let running = self.scripts.iter().filter_map(|(name, script)| Some((name, script.running.as_ref()?)));
         running
-            .flat_map(|(name, runner)| runner.functions.iter().map(move |function| (name, function)))
-            .filter_map(|(name, function)| {
+            .flat_map(|(name, runner)| runner.functions.iter().map(move |function| (name, runner.copy, function)))
+            .filter_map(|(name, copy, function)| {
                 let (_, label) = menu_label(function).filter(|(of, _)| *of == place)?;
-                Some(MenuEntry { script: name.clone(), label, function: function.clone() })
+                Some(MenuEntry { script: name.clone(), label, copy, function: function.clone() })
             })
             .collect()
     }
 
     pub fn run_menu(&mut self, entry: &MenuEntry, origin: Origin) {
+        if !self.still_runs(&entry.script, entry.copy) {
+            return;
+        }
         if let Some(script) = self.scripts.get_mut(&entry.script) {
             script.queue_event(&entry.function, origin);
         }
@@ -489,12 +532,14 @@ impl ScriptHost {
             }
             kept
         });
+        let mut unread = 0;
         for (name, (path, stamp)) in found {
             let known = self.scripts.get(&name);
             if known.is_some_and(|script| script.stamp == stamp) {
                 continue;
             }
             if known.is_none() && self.scripts.len() >= MAX_SCRIPTS {
+                unread += 1;
                 continue;
             }
             // A read that fails is tried again on the next scan.
@@ -502,6 +547,15 @@ impl ScriptHost {
                 self.install(&name, stamp, source, now);
             }
         }
+        if std::mem::replace(&mut self.unread, unread) != unread {
+            self.notices.extend(self.unread_line());
+        }
+    }
+
+    /// What the user hears of scripts over the limit of the folder.
+    fn unread_line(&self) -> Option<String> {
+        let unread = self.unread;
+        (unread > 0).then(|| format!("Omairc reads {MAX_SCRIPTS} scripts at most, so it left out {unread} in the folder"))
     }
 
     /// Takes a new or edited file. It starts only under a grant that covers what it asks.
@@ -546,6 +600,19 @@ impl ScriptHost {
             self.notices.push(format!("{name} needs your approval. Type /script allow {name}"));
             return;
         };
+        let has_process = |script: &Script| script.running.is_some() || script.incoming.is_some();
+        // A new copy of a script that runs takes the place of the old one.
+        let others = self.scripts.iter().filter(|(other, script)| *other != name && has_process(script)).count();
+        let Some(script) = self.scripts.get_mut(name) else { return };
+        if others >= MAX_RUNNING {
+            let full = format!("waiting, because {MAX_RUNNING} scripts run already. It starts when one of them stops");
+            if script.stopped != full {
+                self.notices.push(format!("{name} is {full}"));
+            }
+            script.stopped = full;
+            script.waiting = true;
+            return;
+        }
         script.waiting = !self.launcher.ready(name);
         if script.waiting {
             script.stopped = "waiting for the system to set up its sandbox".to_owned();
@@ -554,7 +621,9 @@ impl ScriptHost {
         match self.launcher.launch(name) {
             Ok(link) => {
                 link.tell(&ToScript::Load { source: script.source.clone() });
+                self.copies += 1;
                 script.incoming = Some(Runner {
+                    copy: self.copies,
                     link,
                     functions: BTreeSet::new(),
                     rules,
@@ -579,6 +648,23 @@ impl ScriptHost {
         }
     }
 
+    /// A network registered. A script that runs, or that is still on its way to running, gets its
+    /// `on_connect` once. One the user allows later does not.
+    pub fn connected(&mut self, place: &Place, event: &Fields) {
+        for script in self.scripts.values_mut() {
+            if script.running.is_some() || script.incoming.is_some() || script.waiting {
+                script.connects.insert(place.network_id.clone(), (place.clone(), event.clone()));
+            }
+        }
+    }
+
+    /// Drops each `on_connect` that still waits for a network that is no longer registered.
+    pub fn forget_connects(&mut self, registered: impl Fn(&str) -> bool) {
+        for script in self.scripts.values_mut() {
+            script.connects.retain(|network_id, _| registered(network_id));
+        }
+    }
+
     pub fn has_command(&self, name: &str) -> bool {
         let function = format!("cmd_{}", name.to_lowercase());
         self.scripts.values().filter_map(|script| script.running.as_ref()).any(|runner| runner.functions.contains(&function))
@@ -597,9 +683,11 @@ impl ScriptHost {
     }
 
     /// Whether `script` may do something that needs `access` at `place` now. Counts it when it may.
-    pub fn authorize(&mut self, name: &str, access: Access, place: &Place, here: Option<&Place>, now: Instant) -> bool {
+    /// `origin` is what it answers, and carries `here` for as long as the user's action counts.
+    pub fn authorize(&mut self, name: &str, access: Access, place: &Place, origin: &Origin, now: Instant) -> bool {
         let Some(script) = self.scripts.get_mut(name) else { return false };
         let Some(runner) = &script.running else { return false };
+        let here = origin.recent(now).and_then(|asked| asked.place.as_ref());
         if !allows(&runner.rules, access, place, here) {
             let error = format!("it may not {access} {}", place.target);
             script.report(name, &error, &mut self.notices);
@@ -628,6 +716,7 @@ impl Script {
             timers: BTreeMap::new(),
             web: Vec::new(),
             queue: VecDeque::new(),
+            connects: BTreeMap::new(),
             failures: 0,
             last_error: String::new(),
             sends: Bucket::new(5, Duration::from_secs(2)),
@@ -648,8 +737,7 @@ impl Script {
         self.push_call(Call { function: function.to_owned(), origin, result: Fields::new() });
     }
 
-    fn call_back(&mut self, function: String, mut origin: Origin, result: Fields, now: Instant) {
-        origin.asked = origin.asked.filter(|asked| asked.until > now);
+    fn call_back(&mut self, function: String, origin: Origin, result: Fields) {
         self.push_call(Call { function, origin, result });
     }
 
@@ -663,6 +751,7 @@ impl Script {
         self.running = None;
         self.incoming = None;
         self.waiting = false;
+        self.connects.clear();
         self.forget_work();
         self.stopped = reason;
     }
@@ -762,7 +851,7 @@ impl Script {
         }
     }
 
-    fn collect_web(&mut self, now: Instant) {
+    fn collect_web(&mut self) {
         for wait in std::mem::take(&mut self.web) {
             let reply = match wait.reply.try_recv() {
                 Ok(reply) => reply,
@@ -778,7 +867,7 @@ impl Script {
             };
             let result: [(&str, Value); 3] = [("status", status.into()), ("body", body.into()), ("error", error.into())];
             let result = result.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
-            self.call_back(wait.function, wait.origin, result, now);
+            self.call_back(wait.function, wait.origin, result);
         }
     }
 
@@ -792,12 +881,25 @@ impl Script {
         }
     }
 
+    /// The call to make now. An `on_connect` goes first, and one that comes while an edit loads
+    /// waits for the edit, so neither copy misses it and only one gets it.
+    fn next_call(&mut self) -> Option<Call> {
+        while self.incoming.is_none() {
+            let Some((_, (place, event))) = self.connects.pop_first() else { break };
+            let runner = self.running.as_ref()?;
+            if runner.functions.contains("on_connect") && allows(&runner.rules, Access::Read, &place, None) {
+                return Some(Call { function: "on_connect".to_owned(), origin: Origin::event(event), result: Fields::new() });
+            }
+        }
+        self.queue.pop_front()
+    }
+
     fn start_next_call(&mut self, name: &str, now: Instant, notices: &mut Vec<String>) {
-        let Some(runner) = &mut self.running else { return };
-        if runner.due.is_some() {
+        if self.running.as_ref().is_none_or(|runner| runner.due.is_some()) {
             return;
         }
-        let Some(Call { function, origin, result }) = self.queue.pop_front() else { return };
+        let Some(Call { function, origin, result }) = self.next_call() else { return };
+        let Some(runner) = &mut self.running else { return };
         let mut event = origin.event.clone();
         event.extend(result);
         if runner.link.tell(&ToScript::Call { function, event, vars: self.vars.values.clone() }) {
