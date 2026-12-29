@@ -296,8 +296,8 @@ pub struct ScriptHost {
     all_shown: bool,
     /// The one script of a trial. The rest of the folder is not read.
     only: Option<String>,
-    /// How far a trial has skipped ahead. Zero in the window.
-    ahead: Duration,
+    /// The time in a trial, which moves only when a step skips some. The window has none.
+    trial_now: Option<Instant>,
     /// How many copies have started.
     copies: u64,
     /// How many scripts in the folder are over `MAX_SCRIPTS`.
@@ -333,14 +333,20 @@ impl ScriptHost {
             question: None,
             all_shown: false,
             only: None,
-            ahead: Duration::ZERO,
+            trial_now: None,
             copies: 0,
             unread: 0,
         }
     }
 
     pub fn now(&self) -> Instant {
-        Instant::now() + self.ahead
+        self.trial_now.unwrap_or_else(Instant::now)
+    }
+
+    /// The time a script's process is held to. That is the real one, also while a trial's stands
+    /// still.
+    fn process_now(&self, now: Instant) -> Instant {
+        self.trial_now.map_or(now, |_| Instant::now())
     }
 
     fn vars_file(&self, name: &str) -> Option<PathBuf> {
@@ -372,12 +378,13 @@ impl ScriptHost {
             self.start(&name, now);
         }
         let mut requests = Vec::new();
+        let process_now = self.process_now(now);
         for (name, script) in &mut self.scripts {
-            script.finish_loading(name, now, &mut self.notices);
-            script.collect(name, now, &mut requests, &mut self.notices);
+            script.finish_loading(name, process_now, &mut self.notices);
+            script.collect(name, now, process_now, &mut requests, &mut self.notices);
             script.collect_web();
             script.fire_timers(now);
-            script.start_next_call(name, now, &mut self.notices);
+            script.start_next_call(name, process_now, &mut self.notices);
             if let Err(error) = script.vars.save(Some(now)) {
                 script.report(name, &format!("its variables could not be saved: {error}"), &mut self.notices);
             }
@@ -576,6 +583,7 @@ impl ScriptHost {
     }
 
     fn start(&mut self, name: &str, now: Instant) {
+        let due = self.process_now(now) + LOAD_TIMEOUT;
         let Some(script) = self.scripts.get_mut(name) else { return };
         script.failures = 0;
         let request = match &script.request {
@@ -627,7 +635,7 @@ impl ScriptHost {
                     link,
                     functions: BTreeSet::new(),
                     rules,
-                    due: Some(now + LOAD_TIMEOUT),
+                    due: Some(due),
                     origin: Origin::default(),
                 });
             }
@@ -808,9 +816,16 @@ impl Script {
     }
 
     /// Takes the answer to the call in progress, if it has come.
-    fn collect(&mut self, name: &str, now: Instant, requests: &mut Vec<Request>, notices: &mut Vec<String>) {
+    fn collect(
+        &mut self,
+        name: &str,
+        now: Instant,
+        process_now: Instant,
+        requests: &mut Vec<Request>,
+        notices: &mut Vec<String>,
+    ) {
         let Some(runner) = &mut self.running else { return };
-        let (actions, vars, error) = match runner.answer(now) {
+        let (actions, vars, error) = match runner.answer(process_now) {
             Answer::Waiting => return,
             Answer::Message(FromScript::Done { actions, vars, error }) if runner.due.is_some() => {
                 (actions, vars, error)

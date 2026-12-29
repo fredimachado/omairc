@@ -28,16 +28,19 @@ impl ScriptHost {
         let backing = IniListBacking::new(Backing::Ephemeral, "scriptGrants", "allowed");
         let mut host = Self::new(dir, None, launcher, Box::new(backing));
         host.only = Some(name.clone());
+        host.trial_now = Some(Instant::now());
         Ok((host, name, rules))
     }
 
     pub fn skip(&mut self, by: Duration) {
-        self.ahead += by;
+        self.trial_now = self.trial_now.map(|now| now + by);
     }
 
-    /// When the next timer of any script is due.
-    pub fn next_timer(&self) -> Option<Instant> {
-        self.scripts.values().flat_map(|script| script.timers.values()).map(|timer| timer.due).min()
+    /// When the next timers are due, if that is by `end`, and how many are due then.
+    pub fn next_timers(&self, end: Instant) -> Option<(Instant, usize)> {
+        let timers = || self.scripts.values().flat_map(|script| script.timers.values());
+        let due = timers().map(|timer| timer.due).min().filter(|due| *due <= end)?;
+        Some((due, timers().filter(|timer| timer.due == due).count()))
     }
 
     /// Whether a script is starting, or has anything left to do that is not a timer.

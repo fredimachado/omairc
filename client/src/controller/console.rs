@@ -71,6 +71,9 @@ impl NetworkLog {
 pub struct StatusConsole {
     capacity: usize,
     lines: BTreeMap<String, NetworkLog>,
+    /// Every line of every network since `take_recorded`, in order. Only a script's test asks for
+    /// it: the rings drop old lines.
+    recorded: Option<Vec<StatusEntry>>,
 }
 
 impl StatusConsole {
@@ -84,7 +87,17 @@ impl StatusConsole {
         Self {
             capacity,
             lines: BTreeMap::new(),
+            recorded: None,
         }
+    }
+
+    /// Starts to keep each line for `take_recorded` too.
+    pub fn record(&mut self) {
+        self.recorded = Some(Vec::new());
+    }
+
+    pub fn take_recorded(&mut self) -> Vec<StatusEntry> {
+        self.recorded.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Records one line on its network's buffer. An entry with no network id is
@@ -92,6 +105,9 @@ impl StatusConsole {
     pub fn append(&mut self, entry: StatusEntry) {
         if entry.network_id.is_empty() {
             return;
+        }
+        if let Some(recorded) = &mut self.recorded {
+            recorded.push(entry.clone());
         }
         let buffer = self.lines.entry(entry.network_id.clone()).or_default();
         if buffer.next_sequence == 0 {

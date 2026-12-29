@@ -18,6 +18,7 @@ use crate::demo::seed::{RankPair, SeedChannel, SeedNetwork};
 use crate::demo::server::{session_config, DemoServer};
 use crate::demo::wire::names_tokens;
 use crate::irc::command::ComposerSurface;
+use crate::irc::event::ConversationKey;
 use crate::irc::world::MessageKind;
 use crate::scripting::host::{Question, ScriptHost};
 use crate::scripting::link::Launcher;
@@ -41,7 +42,7 @@ const RANKS: &[RankPair] = &[
     RankPair { nick: "cat", value: "+" },
 ];
 /// The frames a script or a typed line can cause. The rest is the client's own housekeeping.
-const VERBS: &[&str] = &["PRIVMSG", "NOTICE", "KICK", "MODE", "TOPIC", "JOIN", "PART"];
+const VERBS: &[&str] = &["PRIVMSG", "NOTICE", "KICK", "MODE", "TOPIC", "JOIN", "PART", "NICK"];
 /// How long one step may take. Windows can need long for the first sandbox of all.
 const STEP_TIME: Duration = Duration::from_secs(120);
 /// The most timers one `wait` runs, so a script that sets a timer each second ends.
@@ -86,24 +87,26 @@ struct Expect {
     shown: Option<Vec<String>>,
     errors: Vec<String>,
     web: Option<Vec<String>>,
-    question: Option<String>,
+    /// `Some(None)` is a `null`: no question may wait.
+    #[serde(deserialize_with = "present")]
+    question: Option<Option<String>>,
 }
 
 /// Keeps a `null` apart from a field that is not there.
-fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(value).map(Some)
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(value: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
-/// The real clock, ahead by what the steps skipped.
-#[derive(Default)]
+/// The time stands still, except for what the steps skip, so a test does the same each time. The
+/// client's own timers, such as those of a connection, run on the real clock.
 struct TrialClock {
     real: RealClock,
-    ahead: Cell<Duration>,
+    now: Cell<DateTime<Utc>>,
 }
 
 impl Clock for TrialClock {
     fn now(&self) -> DateTime<Utc> {
-        self.real.now() + self.ahead.get()
+        self.now.get()
     }
 
     fn fire_due(&self) -> usize {
@@ -146,14 +149,17 @@ fn pretend(rules: &[Rule]) -> Vec<Network> {
     if world.is_empty() {
         world.insert("test", Vec::new());
     }
+    // A script may name a network by either, and an id goes first. So no id is also a name.
+    let names: Vec<&str> = world.keys().copied().collect();
+    let ids = (1..).map(|number| format!("network-{number}")).filter(|id| !names.contains(&id.as_str()));
     // The demo's worlds are constants, so these live as long. The process runs one trial.
     fn keep(text: &str) -> &'static str {
         Box::leak(text.to_owned().into_boxed_str())
     }
     world
         .into_iter()
-        .enumerate()
-        .map(|(number, (network, mut channels))| {
+        .zip(ids)
+        .map(|((network, mut channels), id)| {
             if channels.is_empty() {
                 channels.push("#test");
             }
@@ -172,7 +178,7 @@ fn pretend(rules: &[Rule]) -> Vec<Network> {
                 })
                 .collect();
             let world = Box::leak(Box::new(SeedNetwork {
-                network_id: keep(&format!("network-{}", number + 1)),
+                network_id: keep(&id),
                 nick: NICK,
                 welcome: "A pretend network",
                 icon_url: "",
@@ -186,7 +192,6 @@ fn pretend(rules: &[Rule]) -> Vec<Network> {
 }
 
 /// What followed one step.
-#[derive(Default)]
 struct Outcome {
     sent: Vec<String>,
     shown: Vec<String>,
@@ -210,12 +215,12 @@ impl Outcome {
                 return Some(format!("{name}: expected {}, got {}", json!(wanted), json!(got)));
             }
         }
-        match &expect.question {
-            Some(wanted) if !self.question.as_ref().is_some_and(|got| matches(wanted, got)) => {
-                Some(format!("question: expected {}, got {}", json!(wanted), json!(self.question)))
-            }
-            _ => None,
-        }
+        let wanted = expect.question.as_ref()?;
+        let right = match (wanted, &self.question) {
+            (Some(wanted), Some(got)) => matches(wanted, got),
+            (wanted, got) => wanted.is_none() && got.is_none(),
+        };
+        (!right).then(|| format!("question: expected {}, got {}", json!(wanted), json!(self.question)))
     }
 }
 
@@ -225,11 +230,15 @@ struct Trial {
     script: String,
     networks: Vec<Network>,
     asked: Rc<RefCell<Vec<String>>>,
+    /// The lines that went to any server, in order.
+    sent: Rc<RefCell<Vec<String>>>,
     rest: fn(),
     /// The question on screen.
     question: Option<Question>,
-    /// How many Status lines each network had, and the last row of each conversation.
-    status_seen: HashMap<String, usize>,
+    /// What this step showed so far.
+    shown: Vec<String>,
+    errors: Vec<String>,
+    /// The last row of each conversation.
     rows_seen: HashMap<(String, String), i64>,
 }
 
@@ -293,10 +302,11 @@ impl Trial {
         asked: Rc<RefCell<Vec<String>>>,
         rest: fn(),
     ) -> Result<(Self, Vec<String>), String> {
-        let clock = Rc::new(TrialClock::default());
+        let clock = Rc::new(TrialClock { real: RealClock::new(), now: Cell::new(Utc::now()) });
         let mut controller = Controller::with_parts(clock.clone(), Box::new(NoTransports));
         let demo = Rc::new(DemoServer::new(clock.clone()));
         controller.demo = Some(demo);
+        controller.console.record();
         for network in &networks {
             // Known, but not connected yet: a script loads before Omairc connects.
             controller
@@ -311,9 +321,11 @@ impl Trial {
             script,
             networks,
             asked,
+            sent: Rc::default(),
             rest,
             question: None,
-            status_seen: HashMap::new(),
+            shown: Vec::new(),
+            errors: Vec::new(),
             rows_seen: HashMap::new(),
         };
         trial.controller.tick();
@@ -341,8 +353,17 @@ impl Trial {
                 .create(network.config(), transport.clone(), self.clock.clone())
                 .map_err(|error| error.to_string())?;
             demo.start_world(network.world, &session, &transport).map_err(|error| error.to_string())?;
-            // Joining the channels is not the script's doing.
-            transport.clear_written_frames();
+            // Only from here on: registering and joining the channels is not the script's doing.
+            let (sent, name) = (Rc::clone(&self.sent), network.name.clone());
+            transport.set_observer(Rc::new(move |frame| {
+                let frame = String::from_utf8_lossy(frame);
+                // The tags are the client's own labels.
+                let line = frame.trim_end();
+                let line = line.strip_prefix('@').and_then(|line| line.split_once(' ')).map_or(line, |(_, line)| line);
+                if VERBS.contains(&line.split(' ').next().unwrap_or_default()) {
+                    sent.borrow_mut().push(format!("{name} {line}"));
+                }
+            }));
         }
         self.settle()
     }
@@ -379,28 +400,54 @@ impl Trial {
         } else if let Some(answer) = &step.answer {
             self.answer(answer)?;
         } else {
+            if let Some(question) = &self.question {
+                return Err(format!("the script's question {:?} is open. Answer it, or close it with null, before you type or use a menu", question.text));
+            }
             let place = step.r#in.as_deref().unwrap_or(network.channels[0].name);
             let key = self.controller.reducer.conversation_key(id, place);
-            if self.controller.reducer.find(&key).is_none() {
+            let Some(place) = self.controller.reducer.find(&key).map(|conversation| conversation.target.clone()) else {
                 return Err(format!("there is no conversation {place} on {name}. Type /join for a channel. A line from a nick opens a direct message"));
-            }
+            };
+            let place = place.as_str();
             self.controller.select_conversation(id, place);
             if let Some(line) = &step.r#type {
-                self.controller.submit(ComposerSurface::Conversation, line);
+                self.controller.set_last_error(id, None);
+                if !self.controller.submit(ComposerSurface::Conversation, line) {
+                    let reason = self.controller.last_error_for(id).unwrap_or("there is nothing to send").to_owned();
+                    self.settle()?;
+                    return Err(format!("Omairc did not take {line:?}: {reason}"));
+                }
             } else if let Some(label) = &step.menu {
-                let entries = self.controller.script_menu(id, place, step.nick.as_deref());
+                let nick = self.clicked(&key, place, step.nick.as_deref())?;
+                let entries = self.controller.script_menu(id, place, nick.as_deref());
                 let entry = entries.iter().find(|entry| entry.label == *label).ok_or_else(|| {
                     let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
                     format!("that menu has no {label:?}. It has {labels:?}")
                 })?;
-                self.controller.run_script_menu(entry, id, place, step.nick.as_deref());
+                self.controller.run_script_menu(entry, id, place, nick.as_deref());
             }
         }
         self.settle()
     }
 
+    /// Whose menu a right click opens, as the window shows the nick. `None` is the channel's own. A
+    /// channel lists its members, and a direct message has the menu of its nick.
+    fn clicked(&self, key: &ConversationKey, place: &str, nick: Option<&str>) -> Result<Option<String>, String> {
+        let features = self.controller.features(&key.network_id);
+        let people: Vec<String> = if features.is_channel(place) {
+            self.controller.members_of(key).into_iter().map(|member| member.nick).collect()
+        } else {
+            vec![place.to_owned()]
+        };
+        let Some(nick) = nick else {
+            return Ok((!features.is_channel(place)).then(|| place.to_owned()));
+        };
+        let who = people.iter().find(|person| features.case_mapping().equals(person, nick));
+        who.cloned().map(Some).ok_or_else(|| format!("there is no {nick} to click in {place}, only {people:?}"))
+    }
+
     fn answer(&mut self, answer: &Value) -> Result<(), String> {
-        let question = self.question.take().ok_or("the script has asked nothing")?;
+        let question = self.question.as_ref().ok_or("the script has asked nothing")?;
         let answer = match (question.kind, answer) {
             (_, Value::Null | Value::Bool(false)) => None,
             (AskKind::Confirm, Value::Bool(true)) => Some(String::new()),
@@ -408,7 +455,9 @@ impl Trial {
             (AskKind::Confirm, _) => return Err("answer this question with true or false".to_owned()),
             (AskKind::Text, _) => return Err("answer this question with text, or null to close it".to_owned()),
         };
-        self.controller.answer_script_question(question, answer);
+        if let Some(question) = self.question.take() {
+            self.controller.answer_script_question(question, answer);
+        }
         Ok(())
     }
 
@@ -418,19 +467,24 @@ impl Trial {
             return Err(format!("wait takes at most {MAX_WAIT_SECONDS} seconds"));
         }
         let end = self.controller.script_now() + Duration::from_secs(seconds);
-        for _ in 0..MAX_TIMER_CALLS {
-            let timer = self.controller.scripts.as_ref().and_then(ScriptHost::next_timer).filter(|due| *due <= end);
-            let by = timer.unwrap_or(end).saturating_duration_since(self.controller.script_now());
-            self.clock.ahead.set(self.clock.ahead.get() + by);
+        let mut ran = 0;
+        loop {
+            let timers = self.controller.scripts.as_ref().and_then(|host| host.next_timers(end));
+            let (next, count) = timers.unwrap_or((end, 0));
+            ran += count;
+            if ran > MAX_TIMER_CALLS {
+                return Err(format!("the script ran {MAX_TIMER_CALLS} timers in this wait. Wait for less time"));
+            }
+            let by = next.saturating_duration_since(self.controller.script_now());
+            self.clock.now.set(self.clock.now.get() + by);
             if let Some(host) = &mut self.controller.scripts {
                 host.skip(by);
             }
             self.settle()?;
-            if timer.is_none() {
+            if timers.is_none() {
                 return Ok(());
             }
         }
-        Err(format!("the script ran {MAX_TIMER_CALLS} timers in this wait. Wait for less time"))
     }
 
     /// Runs until the script has nothing left to do.
@@ -443,6 +497,12 @@ impl Trial {
                 return Err("the script did not finish".to_owned());
             }
             self.controller.tick();
+            // A log keeps only its newest lines, so one step can push its own first ones out.
+            self.collect();
+            // The window shows one question at a time.
+            if self.question.is_none() {
+                self.question = self.controller.take_script_question();
+            }
             if self.controller.scripts.as_ref().is_some_and(ScriptHost::busy) {
                 quiet = 0;
                 (self.rest)();
@@ -450,59 +510,48 @@ impl Trial {
                 quiet += 1;
             }
         }
-        if let Some(question) = self.controller.take_script_question() {
-            self.question = Some(question);
-        }
         Ok(())
+    }
+
+    /// Keeps the lines the user got since the last call.
+    fn collect(&mut self) {
+        let named = |id: &str| self.networks.iter().find(|network| network.world.network_id == id).map(|network| &network.name);
+        for line in self.controller.console.take_recorded() {
+            let Some(name) = named(&line.network_id) else { continue };
+            if line.text.starts_with(&format!("[{}] ", self.script)) {
+                self.shown.push(format!("{name}/Status {}", line.text));
+            } else if self.is_complaint(&line.text) {
+                self.errors.push(line.text);
+            }
+        }
+        // A conversation that is gone is left out, because one opened again counts from the start.
+        let mut rows_seen = HashMap::new();
+        for (key, conversation) in self.controller.reducer.conversations() {
+            let Some(name) = named(&key.network_id) else { continue };
+            let place = (name.clone(), key.normalized_target.clone());
+            let mut last = self.rows_seen.get(&place).copied().unwrap_or(i64::MIN);
+            for row in conversation.messages.iter().filter(|row| row.sequence > last) {
+                // Lines only the user sees: a script's own, and the answers to typed commands.
+                if matches!(row.kind, MessageKind::Whois | MessageKind::Error) {
+                    self.shown.push(format!("{name}/{} {}", place.1, row.body));
+                }
+            }
+            last = conversation.messages.iter().map(|row| row.sequence).fold(last, i64::max);
+            rows_seen.insert(place, last);
+        }
+        self.rows_seen = rows_seen;
     }
 
     /// What happened since the last call.
     fn outcome(&mut self) -> Outcome {
-        let mut outcome = Outcome {
-            question: self.question.as_ref().map(|question| question.text.clone()),
+        self.collect();
+        Outcome {
+            sent: std::mem::take(&mut *self.sent.borrow_mut()),
+            shown: std::mem::take(&mut self.shown),
+            errors: std::mem::take(&mut self.errors),
             web: std::mem::take(&mut *self.asked.borrow_mut()),
-            ..Outcome::default()
-        };
-        for network in &self.networks {
-            let (id, name) = (network.world.network_id, &network.name);
-            if let Some(transport) = self.controller.demo.as_ref().and_then(|demo| demo.transport(id)) {
-                for frame in transport.written_frames() {
-                    let frame = String::from_utf8_lossy(&frame);
-                    // The tags are the client's own labels.
-                    let line = frame.trim_end();
-                    let line = line.strip_prefix('@').and_then(|line| line.split_once(' ')).map_or(line, |(_, line)| line);
-                    if VERBS.contains(&line.split(' ').next().unwrap_or_default()) {
-                        outcome.sent.push(format!("{name} {line}"));
-                    }
-                }
-                transport.clear_written_frames();
-            }
-            let lines = self.controller.status_lines(id);
-            let seen = self.status_seen.insert(id.to_owned(), lines.len()).unwrap_or(0);
-            for line in &lines[seen.min(lines.len())..] {
-                let text = &line.text;
-                if text.starts_with(&format!("[{}] ", self.script)) {
-                    outcome.shown.push(format!("{name}/Status {text}"));
-                } else if self.is_complaint(text) {
-                    outcome.errors.push(text.clone());
-                }
-            }
+            question: self.question.as_ref().map(|question| question.text.clone()),
         }
-        for (key, conversation) in self.controller.reducer.conversations() {
-            let Some(network) = self.networks.iter().find(|network| network.world.network_id == key.network_id) else { continue };
-            let place = (network.name.clone(), key.normalized_target.clone());
-            let seen = self.rows_seen.get(&place).copied().unwrap_or(i64::MIN);
-            for row in conversation.messages.iter().filter(|row| row.sequence > seen) {
-                // Lines only the user sees: a script's own, and the answers to typed commands.
-                if matches!(row.kind, MessageKind::Whois | MessageKind::Error) {
-                    outcome.shown.push(format!("{}/{} {}", place.0, place.1, row.body));
-                }
-            }
-            if let Some(last) = conversation.messages.iter().map(|row| row.sequence).max() {
-                self.rows_seen.insert(place, last);
-            }
-        }
-        outcome
     }
 
     /// Whether a Status line is Omairc telling the user about a problem with the script.

@@ -251,10 +251,10 @@ Each step does one of these:
 | Step | What happens |
 |---|---|
 | `"server": "<line>"` | The server sends this raw IRC line. Use it for messages, joins, kicks, modes and the rest. `:bob!b@host PRIVMSG me :hi` is a direct message |
-| `"type": "<text>"` | You type this in the composer, such as `/dice` |
-| `"menu": "<label>"` | You pick this right-click entry. Add `"nick": "bob"` for the menu of a nick. Without it, it is the menu of the channel |
-| `"answer": <value>` | You answer the question the script asked: text or `true`, or `null` to close it |
-| `"wait": <seconds>` | Time skips ahead, and the timers due by then run. `e.time` skips too, but `Date` does not |
+| `"type": "<text>"` | You type this in the composer, such as `/dice`. A line the composer refuses, such as a command that does not exist, fails the step |
+| `"menu": "<label>"` | You pick this right-click entry. Add `"nick": "bob"` for the menu of a nick, who must be in the channel then. Without it, it is the menu of the channel, or in a direct message the menu of its nick |
+| `"answer": <value>` | You answer the question the script asked: text or `true`, or `null` to close it. Until then `type` and `menu` fail, because the question covers the window |
+| `"wait": <seconds>` | Time skips ahead, and the timers due by then run, up to 1000. Between waits, timers, limits and `e.time` stand still. `Date` always has the real time |
 
 `"network"` and `"in"` (a channel or nick) say where. Without them it is the first network, and
 its first channel. Type `/join #other` for one more channel. A `server` line that makes no
@@ -281,7 +281,7 @@ one entry for loading and connecting, step 0, and one for each step:
 
 | Field | What it holds |
 |---|---|
-| `sent` | Each line that went to the server, as `<network> <line>` |
+| `sent` | Each message, notice, join, part, kick, mode, topic and nick change that went to a server, by the script or by what you typed, as `<network> <line>`. All networks are in one list, in the order they were sent. Connecting and other lines of Omairc's own are left out |
 | `shown` | Each line only you see, as `<network>/<channel, nick or Status> <text>`. The channel or nick is in lower case. `echo` lines start with `[<script>]` |
 | `errors` | What the script did wrong: a JavaScript error, something it may not do, or a limit it hit |
 | `web` | The addresses it asked for |
@@ -290,7 +290,7 @@ one entry for loading and connecting, step 0, and one for each step:
 
 `expect` may have `sent`, `shown`, `errors`, `web` and `question`. A list must match in full and
 in order, and `*` stands for any text. A list you leave out is not checked, except `errors`: an
-error you did not expect always fails the step. So start with no `expect`, read what happened,
+error you did not expect always fails the step. `"question": null` means that no question may wait. So start with no `expect`, read what happened,
 then write down what should happen.
 
 The send limit is real: five lines at once, then one every two seconds. More are lost, not

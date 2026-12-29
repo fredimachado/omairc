@@ -32,6 +32,7 @@ pub struct LoopbackTransport {
     state: RefCell<LoopbackState>,
     sink: RefCell<Option<Weak<dyn TransportSink>>>,
     frame_written: RefCell<Option<FrameWrittenHook>>,
+    observer: RefCell<Option<FrameWrittenHook>>,
 }
 
 impl LoopbackTransport {
@@ -43,6 +44,12 @@ impl LoopbackTransport {
     /// It runs with no borrow held, so it may call `inject_bytes`.
     pub fn set_frame_written_hook(&self, hook: FrameWrittenHook) {
         *self.frame_written.borrow_mut() = Some(hook);
+    }
+
+    /// Installs a hook that sees each frame before the frame-written hook can answer it, so
+    /// frames written in answer to an answer come after it.
+    pub fn set_observer(&self, observer: FrameWrittenHook) {
+        *self.observer.borrow_mut() = Some(observer);
     }
 
     /// Removes the frame-written hook. Writes still record their frames.
@@ -137,11 +144,13 @@ impl LoopbackTransport {
     }
 
     /// Every frame passed to `write`, in order.
+    #[cfg(test)]
     pub fn written_frames(&self) -> Vec<Vec<u8>> {
         self.state.borrow().written.clone()
     }
 
     /// Forgets the recorded frames.
+    #[cfg(test)]
     pub fn clear_written_frames(&self) {
         self.state.borrow_mut().written.clear();
     }
@@ -227,8 +236,8 @@ impl Transport for LoopbackTransport {
     fn write(&self, frame: &[u8]) {
         let copied = frame.to_vec();
         self.state.borrow_mut().written.push(copied.clone());
-        let hook = self.frame_written.borrow().clone();
-        if let Some(hook) = hook {
+        let hooks = [self.observer.borrow().clone(), self.frame_written.borrow().clone()];
+        for hook in hooks.into_iter().flatten() {
             hook(&copied);
         }
     }
