@@ -1,7 +1,61 @@
-//! The sidebar's network header: its whole highlight opens the network's Status, while
-//! the chevron only folds the network.
+//! Sidebar layout and network header clicks.
+
+use gpui::{div, prelude::*, px, Context, ScrollHandle, Window};
+
+use crate::model::{theme::Theme, Style};
+use crate::ui::sidebar::column::conversation_viewport;
+use crate::ui::widgets::section_heading::channels_heading;
 
 use super::fixture::{self, SeededShell, OMARCHY};
+
+#[gpui::test]
+fn the_list_does_not_size_the_rail_to_its_heading(cx: &mut gpui::TestAppContext) {
+    // GPUI's test renderer ignores font runs. Disable horizontal stretch to expose
+    // the intrinsic width that would truncate them before the rail sets its width.
+    struct Rail(ScrollHandle);
+    impl Render for Rail {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let style = Style::new(Theme::defaults_dark(), 1.);
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(conversation_viewport(&self.0, channels_heading(&style)))
+        }
+    }
+
+    let scroll = ScrollHandle::new();
+    cx.add_window_view(|_, _| Rail(scroll.clone()));
+    assert_eq!(scroll.children_count(), 1);
+    assert_eq!(scroll.bounds().size.width, px(0.));
+}
+
+#[gpui::test]
+fn the_conversation_list_keeps_its_place_when_the_rail_reopens(cx: &mut gpui::TestAppContext) {
+    let mut ui = fixture::open(cx);
+    ui.resize(fixture::WINDOW_WIDTH, 360.);
+    let scroll = ui
+        .shell
+        .read_with(ui.cx, |shell, _| shell.sidebar_scroll.clone());
+    scroll.scroll_to_bottom();
+    ui.settle();
+    let bounds = scroll.bounds();
+    let offset = scroll.offset();
+    assert!(offset.y < px(0.));
+    assert_eq!(bounds.size.width, header(&mut ui).size.width);
+    let list = scroll.bounds_for_item(0).expect("the network list");
+
+    ui.keys("secondary-shift-s");
+    // Style::scaled floors the collapsed rail at one pixel.
+    assert!(scroll.bounds().size.width <= px(1.));
+    assert_eq!(scroll.bounds().size.height, bounds.size.height);
+    assert!(scroll.bounds_for_item(0).is_some());
+    ui.keys("secondary-shift-s");
+    assert_eq!(scroll.bounds(), bounds);
+    assert_eq!(scroll.offset(), offset);
+    assert_eq!(scroll.bounds_for_item(0), Some(list));
+}
 
 fn header(ui: &mut SeededShell<'_>) -> gpui::Bounds<gpui::Pixels> {
     let name: &'static str = Box::leak(format!("network-header-{OMARCHY}").into_boxed_str());

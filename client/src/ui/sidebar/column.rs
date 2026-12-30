@@ -88,18 +88,7 @@ pub fn render_sidebar<V: 'static>(
         .flex_col()
         .min_h_0()
         .child(
-            div()
-                .relative()
-                .flex_grow()
-                .min_h_0()
-                .child(
-                    div()
-                        .id("sidebar-conversations")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .child(network_list(&data, style)),
-                )
+            conversation_viewport(scroll, network_list(&data, style))
                 .child(div_vertical_scrollbar(scroll, style, host, drag.clone())),
         )
         .child(identity_footer(
@@ -116,6 +105,22 @@ pub fn render_sidebar<V: 'static>(
             data.photos,
             style,
         ))
+}
+
+pub(crate) fn conversation_viewport(scroll: &ScrollHandle, list: impl IntoElement) -> gpui::Div {
+    div().relative().flex_grow().min_h_0().child(
+        div()
+            .id("sidebar-conversations")
+            // Skip Taffy's narrow intrinsic width pass: GPUI 0.2.2's text_ellipsis
+            // shortens font runs there and reuses them at the full rail width.
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .child(list),
+    )
 }
 
 fn network_list(data: &SidebarData, style: &Style) -> impl IntoElement {
