@@ -4,7 +4,7 @@
 //! settings, or a window that is already running.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,6 @@ use crate::demo::server::{session_config, DemoServer};
 use crate::demo::wire::names_tokens;
 use crate::irc::command::ComposerSurface;
 use crate::irc::event::ConversationKey;
-use crate::irc::world::MessageKind;
 use crate::scripting::host::{Question, ScriptHost};
 use crate::scripting::link::Launcher;
 use crate::scripting::permission::{Rule, Scope};
@@ -238,8 +237,6 @@ struct Trial {
     /// What this step showed so far.
     shown: Vec<String>,
     errors: Vec<String>,
-    /// The last row of each conversation.
-    rows_seen: HashMap<(String, String), i64>,
 }
 
 /// Runs the script in `path` through `plan`. `Err` means it never ran. `rest` waits a moment for
@@ -307,6 +304,7 @@ impl Trial {
         let demo = Rc::new(DemoServer::new(clock.clone()));
         controller.demo = Some(demo);
         controller.console.record();
+        controller.reducer.record_local_lines();
         for network in &networks {
             // Known, but not connected yet: a script loads before Omairc connects.
             controller
@@ -326,7 +324,6 @@ impl Trial {
             question: None,
             shown: Vec::new(),
             errors: Vec::new(),
-            rows_seen: HashMap::new(),
         };
         trial.controller.tick();
         let mut said = Vec::new();
@@ -358,7 +355,7 @@ impl Trial {
             transport.set_observer(Rc::new(move |frame| {
                 let frame = String::from_utf8_lossy(frame);
                 // The tags are the client's own labels.
-                let line = frame.trim_end();
+                let line = frame.strip_suffix("\r\n").unwrap_or(&frame);
                 let line = line.strip_prefix('@').and_then(|line| line.split_once(' ')).map_or(line, |(_, line)| line);
                 if VERBS.contains(&line.split(' ').next().unwrap_or_default()) {
                     sent.borrow_mut().push(format!("{name} {line}"));
@@ -497,7 +494,7 @@ impl Trial {
                 return Err("the script did not finish".to_owned());
             }
             self.controller.tick();
-            // A log keeps only its newest lines, so one step can push its own first ones out.
+            // Each time, so lines on Status and in a conversation keep their order.
             self.collect();
             // The window shows one question at a time.
             if self.question.is_none() {
@@ -524,22 +521,12 @@ impl Trial {
                 self.errors.push(line.text);
             }
         }
-        // A conversation that is gone is left out, because one opened again counts from the start.
-        let mut rows_seen = HashMap::new();
-        for (key, conversation) in self.controller.reducer.conversations() {
-            let Some(name) = named(&key.network_id) else { continue };
-            let place = (name.clone(), key.normalized_target.clone());
-            let mut last = self.rows_seen.get(&place).copied().unwrap_or(i64::MIN);
-            for row in conversation.messages.iter().filter(|row| row.sequence > last) {
-                // Lines only the user sees: a script's own, and the answers to typed commands.
-                if matches!(row.kind, MessageKind::Whois | MessageKind::Error) {
-                    self.shown.push(format!("{name}/{} {}", place.1, row.body));
-                }
+        // Lines only the user sees: a script's own, and the answers to typed commands.
+        for (key, body) in self.controller.reducer.take_local_lines() {
+            if let Some(name) = named(&key.network_id) {
+                self.shown.push(format!("{name}/{} {body}", key.normalized_target));
             }
-            last = conversation.messages.iter().map(|row| row.sequence).fold(last, i64::max);
-            rows_seen.insert(place, last);
         }
-        self.rows_seen = rows_seen;
     }
 
     /// What happened since the last call.

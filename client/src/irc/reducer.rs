@@ -39,7 +39,7 @@ pub use state::{ConversationState, MAX_MESSAGES};
 
 use chrono::{DateTime, Utc};
 
-use crate::irc::event::Event;
+use crate::irc::event::{ConversationKey, Event};
 use crate::irc::viewnotify::ViewNotify;
 
 use facts::Facts;
@@ -58,6 +58,17 @@ impl EventReducer {
             conversations: Store::new(),
             facts: Facts::new(),
         }
+    }
+
+    /// Starts to keep each local row for `take_local_lines` too.
+    pub fn record_local_lines(&mut self) {
+        self.facts.local_lines = Some(Vec::new());
+    }
+
+    /// The local rows added since the last call, such as an answer to a typed command, each with
+    /// the conversation it was added to.
+    pub fn take_local_lines(&mut self) -> Vec<(ConversationKey, String)> {
+        self.facts.local_lines.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Folds one translated event in and returns the surfaces it dirtied, read

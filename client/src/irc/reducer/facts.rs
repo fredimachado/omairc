@@ -66,6 +66,9 @@ pub(super) struct Facts {
     /// Nonempty msgids filed into a channel as `only_visible_to_you`. A peer DM
     /// on the same network must refuse that msgid while the claim holds.
     pub(super) channel_context_msgids: HashMap<MsgId, ConversationKey>,
+    /// Each local row since `take_local_lines`, where it was added. Only a script's test asks for
+    /// it: a row can move to another conversation, or leave a full one.
+    pub(super) local_lines: Option<Vec<(ConversationKey, String)>>,
 }
 
 impl Facts {
@@ -93,6 +96,13 @@ impl Facts {
             mention_arrival: None,
             inbox_arrival: None,
             channel_context_msgids: HashMap::new(),
+            local_lines: None,
+        }
+    }
+
+    pub(super) fn note_local_line(&mut self, key: &ConversationKey, body: &str) {
+        if let Some(lines) = &mut self.local_lines {
+            lines.push((key.clone(), body.to_owned()));
         }
     }
 

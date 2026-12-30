@@ -254,6 +254,37 @@ fn a_direct_message_opened_again_still_shows_its_lines() {
     assert_eq!(got[3]["shown"], json!(["n/bob [s] hi"]), "{got:?}");
 }
 
+/// A nick change moves the rows of a direct message, or adds them to the one the new nick has.
+#[test]
+fn a_nick_change_shows_no_old_line_again() {
+    let source = "// @read n/@direct\nfunction on_text(e) { echo(e.text); echo(e.text); }";
+    let from = |nick: &str, line: &str| json!({ "server": format!(":{nick}!b@h {line}") });
+    let twice = |place: &str| json!([format!("n/{place} [s] same"), format!("n/{place} [s] same")]);
+    let (hello, renamed) = (from("bob", "PRIVMSG me :same"), from("bob", "NICK :robert"));
+    let fresh = from("robert", "PRIVMSG me :same");
+
+    let got = steps(source, json!([hello, renamed, fresh, fresh]));
+    let shown: Vec<&Value> = got.iter().map(|step| &step["shown"]).collect();
+    assert_eq!(shown, [&twice("bob"), &json!([]), &twice("robert"), &twice("robert")], "moved");
+
+    let got = steps(source, json!([hello, fresh, renamed, fresh]));
+    let shown: Vec<&Value> = got.iter().map(|step| &step["shown"]).collect();
+    assert_eq!(shown, [&twice("bob"), &twice("robert"), &json!([]), &twice("robert")], "merged");
+}
+
+#[test]
+fn a_sent_line_keeps_the_space_at_its_end() {
+    let source = "// @send here\nfunction cmd_say(e) { reply(\"hello  \"); }\nfunction cmd_tell(e) { notice(e.network, e.target, \"hello\\t\"); }";
+    let step = |command: &str, line: &str| json!({ "type": command, "expect": { "sent": [line] } });
+    let report = test(source, json!({ "steps": [
+        step("/say", "test PRIVMSG #test :hello  "),
+        step("/say", "test PRIVMSG #test :hello"),
+        step("/tell", "test NOTICE #test :hello\t"),
+        step("/tell", "test NOTICE #test :hello"),
+    ] }));
+    assert_eq!(failures(&report), [false, true, false, true], "{report}");
+}
+
 #[test]
 fn lines_to_several_networks_keep_their_order() {
     let source = "// @send Alpha/@direct\n// @send Zulu/@direct\nfunction cmd_go(e) { say(\"Zulu\", \"bob\", \"one\"); say(\"Alpha\", \"bob\", \"two\"); say(\"Zulu\", \"bob\", \"three\"); }";
