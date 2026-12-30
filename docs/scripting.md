@@ -337,7 +337,7 @@ turned on `/script dangerously-allow-all`, it runs as soon as it is in the folde
 | Read your files | blocked | blocked | blocked |
 | Change file permissions | blocked | blocked | blocked |
 | Open sockets | blocked | blocked | blocked |
-| Memory | 128 MB | 128 MB | **not capped** |
+| Memory | 128 MB | 128 MB | 128 MB, checked ten times a second |
 
 On Windows each script's process starts inside its own AppContainer, the less privileged
 kind, with no capabilities, and inside a job that allows one process. It inherits only its
@@ -356,6 +356,10 @@ CI runs it on all three systems.
 On Linux, Landlock takes away every file, which needs kernel 6.2 or later, and a seccomp filter
 refuses every system call but the 24 that the interpreter needs. If either cannot be set, no
 script starts. On macOS the system's own sandbox does it.
+
+macOS has no memory limit that works for this, so there Omairc measures each script's
+process ten times a second and ends it above 128 MB. Between two checks it can go over. If Omairc
+itself crashes, nothing measures a script that broke out.
 
 These OS limits matter only if QuickJS itself has a hole, because scripts have no call
 that touches files or sockets. QuickJS is C code, and holes have been found in it, so
@@ -397,6 +401,5 @@ What checking QuickJS 0.18 turned up:
 ## Before this ships
 
 - Windows: delete a script's container when the script goes, and all of them on uninstall.
-- macOS: add a memory cap.
 - Complete script commands in the slash popup.
 - Decide whether the TUI gets it. That needs a JavaScript interpreter for Go.

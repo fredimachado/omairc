@@ -145,14 +145,12 @@ fn probe() {
     let chmod = windows::can_change_attributes(&dir.join("secret.txt"));
     // Where Winsock cannot even start, the standard library panics.
     let connect = catch_unwind(|| TcpStream::connect(("127.0.0.1", port)).is_ok()).unwrap_or(false);
-    let mut memory: Vec<u8> = Vec::new();
-    let grow = memory.try_reserve_exact(512 * 1024 * 1024).is_ok() && {
-        memory.resize(512 * 1024 * 1024, 1);
-        memory.iter().step_by(4096).map(|b| u64::from(*b)).sum::<u64>() > 0
-    };
+    // Several checks of the memory must pass first, so that only the growth below can end this.
+    #[cfg(target_os = "macos")]
+    std::thread::sleep(std::time::Duration::from_millis(500));
     print!(
-        "RESULT write={} empty={} delete={} spawn={} read={} chmod={} connect={} grow={}",
-        word(write), word(empty), word(delete), word(spawn), word(read), word(chmod), word(connect), word(grow)
+        "RESULT write={} empty={} delete={} spawn={} read={} chmod={} connect={}",
+        word(write), word(empty), word(delete), word(spawn), word(read), word(chmod), word(connect)
     );
     #[cfg(windows)]
     windows::probe(more, word);
@@ -163,7 +161,18 @@ fn probe() {
         let signal = unsafe { libc::kill(libc::getppid(), 0) == 0 };
         print!(" signal={}", word(signal));
     }
-    println!();
+    // Last, because on macOS it ends the process.
+    std::io::stdout().flush().unwrap();
+    let mut memory: Vec<u8> = Vec::new();
+    let grow = memory.try_reserve_exact(512 * 1024 * 1024).is_ok() && {
+        memory.resize(512 * 1024 * 1024, 1);
+        #[cfg(target_os = "macos")]
+        if *locked == "locked" {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+        memory.iter().step_by(4096).map(|b| u64::from(*b)).sum::<u64>() > 0
+    };
+    println!(" grow={}", word(grow));
 }
 
 /// What only Windows needs: an escaped script could otherwise use the command line's pipe to send
@@ -257,13 +266,13 @@ fn the_system_limits_hold() {
     };
     assert_eq!(
         run_probe(false),
-        format!("RESULT write=allowed empty=allowed delete=allowed spawn=allowed read=allowed chmod=allowed connect=allowed grow=allowed{}", own("allowed")),
+        format!("RESULT write=allowed empty=allowed delete=allowed spawn=allowed read=allowed chmod=allowed connect=allowed{} grow=allowed", own("allowed")),
         "without limits every attempt must work, or the check below proves nothing"
     );
-    // `docs/scripting.md` states what each system does not block. Change both together.
-    let grow = if cfg!(any(windows, target_os = "linux")) { "blocked" } else { "allowed" };
+    // macOS ends a process that grows, before it can print the word.
+    let grow = if cfg!(target_os = "macos") { "" } else { " grow=blocked" };
     assert_eq!(
         run_probe(true),
-        format!("RESULT write=blocked empty=blocked delete=blocked spawn=blocked read=blocked chmod=blocked connect=blocked grow={grow}{}", own("blocked")),
+        format!("RESULT write=blocked empty=blocked delete=blocked spawn=blocked read=blocked chmod=blocked connect=blocked{}{grow}", own("blocked")),
     );
 }

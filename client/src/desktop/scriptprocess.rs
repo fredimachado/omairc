@@ -1,7 +1,7 @@
 //! The process a user script runs in: this same binary, started with `HOST_FLAG`. Desktop-only
 //! (no Go twin). Windows starts it inside an AppContainer and a job. Elsewhere it gives up what
 //! the system lets it give up. Either way that is done before it reads a byte of the script, and
-//! a limit that cannot be set stops the start.
+//! a limit that cannot be set stops the start. On macOS the window watches its memory instead.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -172,6 +172,9 @@ pub use windows::Guard;
 #[cfg(not(windows))]
 pub struct Guard {
     child: std::process::Child,
+    /// Dropping the sender ends the thread.
+    #[cfg(target_os = "macos")]
+    memory: Option<(mpsc::Sender<()>, std::thread::JoinHandle<()>)>,
 }
 
 #[cfg(not(windows))]
@@ -184,6 +187,14 @@ impl Guard {
             .stdout(output)
             .stderr(std::process::Stdio::null())
             .spawn()?;
+        #[cfg(target_os = "macos")]
+        {
+            // The guard comes first, so that a thread that does not start ends the process.
+            let mut guard = Self { child, memory: None };
+            guard.memory = Some(watch_memory(guard.id() as libc::pid_t)?);
+            Ok(guard)
+        }
+        #[cfg(not(target_os = "macos"))]
         Ok(Self { child })
     }
 
@@ -195,9 +206,40 @@ impl Guard {
 #[cfg(not(windows))]
 impl Drop for Guard {
     fn drop(&mut self) {
+        // Before `wait`, which frees the process id for another program.
+        #[cfg(target_os = "macos")]
+        if let Some((stop, thread)) = self.memory.take() {
+            drop(stop);
+            let _ = thread.join();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Ends the process once it holds more than `MEMORY_BYTES`, or cannot be measured. No limit macOS
+/// offers does this: `RLIMIT_AS` counts reserved addresses, and its allocator reserves gigabytes.
+/// `shortcut: a process can pass the cap between two checks, until macOS has a limit that refuses`
+#[cfg(target_os = "macos")]
+fn watch_memory(process: libc::pid_t) -> io::Result<(mpsc::Sender<()>, std::thread::JoinHandle<()>)> {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+    let (stop, stopped) = mpsc::channel();
+    let watch = move || loop {
+        // SAFETY: the struct is plain numbers, and the kind asked for is the one it is. `Guard`
+        // waits for this thread before it frees the process id.
+        unsafe {
+            let mut usage: libc::rusage_info_v0 = std::mem::zeroed();
+            let read = libc::proc_pid_rusage(process, libc::RUSAGE_INFO_V0, (&raw mut usage).cast());
+            if read != 0 || usage.ri_phys_footprint > MEMORY_BYTES as u64 {
+                libc::kill(process, libc::SIGKILL);
+                return;
+            }
+        }
+        if stopped.recv_timeout(EVERY) != Err(mpsc::RecvTimeoutError::Timeout) {
+            return;
+        }
+    };
+    Ok((stop, std::thread::Builder::new().name("omairc-script-memory".into()).spawn(watch)?))
 }
 
 /// Checks that this process started inside a container, then drops it to the lowest integrity
@@ -298,8 +340,7 @@ fn lock_calls() -> io::Result<()> {
 }
 
 /// Gives up what this process does not need, for good. The three descriptors it keeps are its
-/// pipes. On macOS `lock_files` has closed the network already.
-/// `shortcut: macOS does not cap memory, until a limit it honors is found`
+/// pipes. On macOS `lock_files` has closed the network already, and `Guard` caps the memory.
 #[cfg(unix)]
 pub fn lock_down() -> io::Result<()> {
     // SAFETY: plain libc calls on this process. Nothing here owns a descriptor above 2: the
