@@ -41,6 +41,9 @@ $env:OMAIRC_SCRIPTS_DIR = "$PWD\docs\scripts"; cargo run --manifest-path client/
 
 There is no command that runs code from the composer or loads a script from a URL.
 
+In a terminal, `omairc script guide` prints this guide, and `omairc script test` [tests a
+script](#test-a-script) without a connection.
+
 ## Permissions
 
 A script asks for access in comment lines at the top of the file.
@@ -103,7 +106,19 @@ reloads. Use `set_var` for anything that must survive an edit or a restart. An e
 the timers, web requests and questions of the copy before it. An answer you give after that
 goes nowhere, and Status says so.
 
-| Function | Fields of `e`, besides `network` (its id), `target`, `nick`, `me`, `my_nick` and `time` |
+Every `e` has:
+
+| Field | What it holds |
+|---|---|
+| `network` | The network's id. Pass it on to `say` and the other calls. It is not the name in the sidebar |
+| `network_name` | The name in the sidebar |
+| `target` | The channel, or the nick for a direct message. Empty for `on_quit`, `on_nick` and `on_connect` |
+| `nick` | Who did it |
+| `me` | `true` when `nick` is you. You join, leave and change modes too, so check it in `on_join` |
+| `my_nick` | Your nick |
+| `time` | The time in seconds since 1970 |
+
+| Function | More fields of `e` |
 |---|---|
 | `on_text(e)`, `on_action(e)`, `on_notice(e)` | `text` |
 | `on_join(e)` | |
@@ -118,11 +133,12 @@ goes nowhere, and Status says so.
 | `menu_channel_<label>(e)` | |
 
 In a channel, `e` also has `rank` (the nick's symbol, such as `@` or `+`), `op` (true when the
-nick has ops or higher) and `my_op` (the same for you).
+nick has ops or higher) and `my_op` (the same for you). A direct message has none of these, so
+`e.op === undefined` tells the two apart.
 
 `on_connect` comes once for each time a network connects. A script you allowed that has not
-started yet gets it when it starts, if the network is still connected. A script you allow, edit or reload
-while the network is connected does not get it until the next time.
+started yet gets it when it starts, if the network is still connected. A script you allow, edit
+or reload while the network is connected does not get it until the next time.
 
 Right-click a nick in the member list, or a row in the sidebar. `Shift+F10` or the menu key
 opens the same menu for the member under the cursor, or for the open conversation. Nothing
@@ -151,7 +167,8 @@ opens when no script adds an entry.
 
 `function` is the name of one of the script's functions, in quotes. The calls that take one
 return at once, and the result comes in a later call. That call has the fields of the first
-event too, so `e.nick`, `e.args` and `reply` still work in it.
+event too, so `e.nick`, `e.args` and `reply` still work in it. Your answer to a question starts a new
+minute for `here` and `@ask`.
 
 ```js
 // @web wttr.in
@@ -175,6 +192,12 @@ a browser or Node. There is no `require`, `import`, `fetch`, `setTimeout` or `pr
 `eval` and `new Function` are gone, so text from chat cannot become code. Typed arrays,
 `Atomics`, `Proxy` and `WeakRef` are gone too. A call may run for one second.
 
+### How many scripts
+
+Omairc reads up to 200 scripts in the folder and runs up to 16 at once, because each running
+script has a process of its own. An allowed script over the 16 waits, and starts when another
+one stops. `/script` and Status say so.
+
 ### Next to mIRC
 
 | mIRC | Here |
@@ -194,11 +217,89 @@ a browser or Node. There is no `require`, `import`, `fetch`, `setTimeout` or `pr
 | `on INPUT` | Left out. It would see passwords typed as `/ns identify` |
 | Files, raw sockets, `/run`, `/dll`, `$eval`, `$decode` | Left out on purpose |
 
-### How many scripts
+## Test a script
 
-Omairc reads up to 200 scripts in the folder and runs up to 16 at once, because each running
-script has a process of its own. An allowed script over the 16 waits, and starts when another
-one stops. `/script` and Status say so.
+`omairc script test` runs a script on its own, against a pretend network inside that one
+command. It uses the real interpreter, sandbox and permission checks. It cannot reach a server,
+a web site, your settings or a running Omairc, so it is safe while Omairc is open and
+connected. Keep a script outside the scripts folder until it works.
+
+```sh
+omairc script test dice.js              # only loads it
+omairc script test dice.js steps.json   # runs the steps
+omairc script test dice.js - < steps.json
+```
+
+```json
+{
+  "steps": [
+    { "server": ":bob!b@host PRIVMSG #my-channel :!ping",
+      "expect": { "sent": ["Libera PRIVMSG #my-channel :pong, bob"] } },
+    { "type": "/dice",
+      "expect": { "sent": ["Libera PRIVMSG #my-channel :rolls a *"] } }
+  ]
+}
+```
+
+The pretend world has the networks and channels the header names, so the script needs no
+change. A network with no channel named gets `#test`. A header with no network gets the network
+`test`. Your nick is `me`. Every channel has `@me`, `@ann`, `bob` and `+cat`. The permissions
+in the header count as agreed to, and nothing else is allowed.
+
+Each step does one of these:
+
+| Step | What happens |
+|---|---|
+| `"server": "<line>"` | The server sends this raw IRC line. Use it for messages, joins, kicks, modes and the rest. `:bob!b@host PRIVMSG me :hi` is a direct message |
+| `"type": "<text>"` | You type this in the composer, such as `/dice`. A line the composer refuses, such as a command that does not exist, fails the step |
+| `"menu": "<label>"` | You pick this right-click entry. Add `"nick": "bob"` for the menu of a nick, who must be in the channel then. Without it, it is the menu of the channel, or in a direct message the menu of its nick |
+| `"answer": <value>` | You answer the question the script asked: text or `true`, or `null` to close it. Until then `type` and `menu` fail, because the question covers the window |
+| `"wait": <seconds>` | Time skips ahead, and the timers due by then run, up to 1000. Between waits, timers, limits and `e.time` stand still. `Date` always has the real time |
+
+`"network"` and `"in"` (a channel or nick) say where. Without them it is the first network, and
+its first channel. Type `/join #other` for one more channel. A `server` line that makes no
+sense does nothing, as in the window. A menu label must match in full, capitals too.
+
+The pretend server answers a join, a part, a topic, a nick change and your own messages. It does
+not answer a kick or a mode, so the member list stays as it was. Send its line in the next step
+if the script needs it, such as `:me!u@host MODE #test +b bad!*@*`.
+
+A script gets web pages only from the test. `*` in an address stands for any text:
+
+```json
+{ "web": { "https://api.example.com/rate?*": { "status": 200, "body": { "rate": 1.1 } },
+           "https://down.example.com/*": { "error": "timed out" } },
+  "steps": [ { "type": "/rate usd" } ] }
+```
+
+In PowerShell, pipe the output on, for example to `Out-String` or `ConvertFrom-Json`. Without a
+pipe PowerShell does not wait for it.
+
+The command prints one line of JSON and exits with 0 if `ok` is true. `may` is what the header
+asks for, `functions` is what Omairc will call, and `world` is the pretend world. `steps` has
+one entry for loading and connecting, step 0, and one for each step:
+
+| Field | What it holds |
+|---|---|
+| `sent` | Each message, notice, join, part, kick, mode, topic and nick change that went to a server, by the script or by what you typed, as `<network> <line>`. All networks are in one list, in the order they were sent. Connecting and other lines of Omairc's own are left out |
+| `shown` | Each line only you see, as `<network>/<channel, nick or Status> <text>`. The channel or nick is in lower case. `echo` lines start with `[<script>]` |
+| `errors` | What the script did wrong: a JavaScript error, something it may not do, or a limit it hit |
+| `web` | The addresses it asked for |
+| `question` | The question waiting for an answer, or `null` |
+| `failed` | Why the step failed, or `null` |
+
+`expect` may have `sent`, `shown`, `errors`, `web` and `question`. A list must match in full and
+in order, and `*` stands for any text. A list you leave out is not checked, except `errors`: an
+error you did not expect always fails the step. `"question": null` means that no question may wait. So start with no `expect`, read what happened,
+then write down what should happen.
+
+The send limit is real: five lines at once, then one every two seconds. More are lost, not
+sent later, and `errors` says so. Put a `wait` between steps that send a lot. `set_var` works, and lasts until the command ends. Type
+`/script reload <name>` as a step to check that a script finds its variables again.
+
+To use a script, copy it to the scripts folder. The output names that folder as
+`scripts_folder`. Then the user types `/script allow <name>` in Omairc, twice. If they have
+turned on `/script dangerously-allow-all`, it runs as soon as it is in the folder.
 
 ## How it is contained
 

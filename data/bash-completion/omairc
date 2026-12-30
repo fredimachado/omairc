@@ -4,7 +4,7 @@ _omairc()
     cur="${COMP_WORDS[COMP_CWORD]}"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=( $(compgen -W "connections list status send read names conversations raise help --help --version --demo-server" -- "$cur") )
+        COMPREPLY=( $(compgen -W "connections list status send read names conversations raise script help --help --version --demo-server" -- "$cur") )
         return 0
     fi
 
@@ -13,10 +13,17 @@ _omairc()
             COMPREPLY=( $(compgen -W "--help" -- "$cur") )
             ;;
         help)
-            COMPREPLY=( $(compgen -W "connections list status send read names conversations raise --help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "connections list status send read names conversations raise script --help" -- "$cur") )
             ;;
         status|send|names|conversations)
             COMPREPLY=( $(compgen -W "--network --help" -- "$cur") )
+            ;;
+        script)
+            if [ "$COMP_CWORD" -eq 2 ]; then
+                COMPREPLY=( $(compgen -W "guide test --help" -- "$cur") )
+            elif [ "${COMP_WORDS[2]}" = test ]; then
+                COMPREPLY=( $(compgen -f -- "$cur") )
+            fi
             ;;
         read)
             COMPREPLY=( $(compgen -W "--network --last --since --unread --help" -- "$cur") )

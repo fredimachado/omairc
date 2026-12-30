@@ -18,6 +18,7 @@ A simple IRC client for Omarchy. The desktop app is a Rust GPUI client in
 - Backlog on join, and recent local lines after a restart.
 - ZNC playback, IRCv3 chat history, and read markers when the server offers them. ZNC and chat history behave the same in both clients; read-marker fetch is described under Limits.
 - Local CLI on the running window: `connections`, `status`, `send`, `conversations`, `read`, `names`, `raise`.
+- User scripts in JavaScript, in a sandbox, for the desktop client. See the [guide](docs/scripting.md) and the [examples](docs/scripts/README.md). `omairc script guide` and `omairc script test` help write and test one without a connection.
 - A second launch raises the existing window.
 
 ## Limits
@@ -27,7 +28,7 @@ A simple IRC client for Omarchy. The desktop app is a Rust GPUI client in
 - IRCv3 chat history needs `batch` plus `chathistory`, or `draft/chathistory` when `chathistory` is not available. A join uses `CHATHISTORY AFTER` the stored time, or `CHATHISTORY LATEST` when there is none. After the message of the day, open conversations catch up the same way. A direct message that arrived while away can be discovered with `CHATHISTORY TARGETS`. A closed conversation stays closed. Paging to the top loads an older page. When the server offers both `znc.in/playback` and chat history, both are requested in the same session.
 - Read markers use `draft/read-marker` (`MARKREAD`), or `soju.im/read` (`READ`) when that is the only token offered. A marker from the server clears unread another client already read. This window publishes a marker when it is caught up on the selected conversation. Selecting a direct message asks the server for its marker once for that conversation until you close the direct or remove the network; later marker changes arrive through server-pushed `MARKREAD` lines. Both clients ask again after each reconnect.
 - A soju login with Bouncer network left empty shows every network on the bouncer, each with its own connection and its own section under the bouncer in the sidebar (`soju.im/bouncer-networks`, which needs SASL). Networks added, renamed or removed on the bouncer follow at once. The Connect sheet lists them under the bouncer, where you can add, change and remove them; soju's other settings still need BouncerServ. A server without the capability, ZNC included, still needs one saved network per upstream, with Bouncer network set.
-- No DCC, file transfer, voice, video, plugins, or scripts.
+- No DCC, file transfer, voice, video, or plugins. Scripts work only in the desktop client.
 - The local CLI controls the running window. It is not a second IRC client.
 
 ## Install
@@ -138,7 +139,7 @@ Omairc is MIT. See `LICENSE`. The bundled iA Writer Mono font is OFL-1.1.
 npx skills add fredimachado/omairc/skills -g
 ```
 
-Installs the local CLI skill. The window must already be running.
+Installs two skills. `omairc` controls the running window, which must already be open. `omairc-scripts` writes and tests user scripts, and needs no window or connection.
 
 ## Build
 

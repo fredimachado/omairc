@@ -609,6 +609,7 @@ pub(super) fn admit_membership_replay(
 
 /// Adds one WHOIS transcript row (`appendWhois`).
 pub(super) fn append_whois(facts: &mut Facts, conv: &mut ConversationState, body: &str) {
+    facts.note_local_line(&conv.key, body);
     admit_message(
         conv,
         Message {
@@ -631,6 +632,7 @@ pub(super) fn append_whois(facts: &mut Facts, conv: &mut ConversationState, body
 
 /// Adds one error row (`appendError`).
 pub(super) fn append_error(facts: &mut Facts, conv: &mut ConversationState, body: &str) {
+    facts.note_local_line(&conv.key, body);
     admit_message(
         conv,
         Message {

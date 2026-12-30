@@ -9,6 +9,7 @@ pub mod host;
 pub mod link;
 pub mod permission;
 pub mod protocol;
+pub mod trial;
 
 #[cfg(test)]
 pub(crate) mod tests;
