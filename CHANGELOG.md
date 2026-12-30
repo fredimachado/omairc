@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new `omairc-scripts` skill teaches both to AI agents.
 - `Shift+F10` or the menu key opens the right-click menu that scripts add to.
 
+### Fixed
+
+- Channel and network names in the desktop sidebar stay on one line and keep
+  the same typeface and weight throughout. Some channels showed only `#` or
+  lost a trailing `+`. Long names end in `…`.
+
 ## [1.13.0] - 2026-12-27
 
 ### Added
